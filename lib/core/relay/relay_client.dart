@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:crypto/crypto.dart' as crypto;
 import 'package:uuid/uuid.dart';
 
+import '../network/reconnect_policy.dart';
 import '../network/zcode_account_api.dart';
 import 'relay_events.dart';
 import 'relay_protocol.dart';
@@ -172,17 +173,19 @@ class RelayClient {
     await onRpcReadyChange.firstWhere((ready) => ready).timeout(timeout);
   }
 
-  int _reconnectAttempts = 0;
+  /// 重连退避阶梯 (指数 + 抖动; 见 reconnect_policy.dart)
+  final ReconnectBackoff _backoff;
   bool _intentionallyClosed = false;
 
   /// 进行中的连接 Future (单飞: 保证同一时刻只开一个 socket)
   /// zcode relay 同一 device_sid 只允许一个终端, 开两个会互相 KICK。
   Future<void>? _connectFuture;
 
-  static const _maxReconnectAttempts = 10;
+
   static const _heartbeatInterval = Duration(seconds: 30);
 
-  RelayClient({required this.config, this.logger});
+  RelayClient({required this.config, this.logger, ReconnectBackoff? backoff})
+    : _backoff = backoff ?? ReconnectBackoff();
 
   void _log(String level, String msg) => logger?.call(level, msg);
 
@@ -238,6 +241,9 @@ class RelayClient {
     _connectFuture = future;
     try {
       await future;
+    } on AccountAuthExpiredException catch (e) {
+      _onFatalAuthFailure(e);
+      rethrow;
     } finally {
       _connectFuture = null;
     }
@@ -297,7 +303,7 @@ class RelayClient {
 
     _startHeartbeat();
     // 认证成功才重置退避: 之前每次重连都在这里清零, 导致永远 2s 猛重连
-    _reconnectAttempts = 0;
+    _backoff.reset();
     _setState(RelayConnectionState.ready);
     _log('info', 'Authenticated successfully');
 
@@ -305,6 +311,40 @@ class RelayClient {
     // 之前有工作区则主动重开 — rpcReady 变 true 会触发上层自动重订阅
     if (_currentWorkspaceKey != null && !_rpcReady) {
       unawaited(_reopenBridge('ws-reconnected'));
+    }
+  }
+
+  /// 网络恢复回调 — 由 providers 的 connectivity 监听驱动。
+  /// 清空退避阶梯并立即重连, 避免「网回来了还要等退避」的等待感。
+  Future<void> onNetworkRestored() async {
+    if (_intentionallyClosed) return;
+    if (_socket != null && _socket!.readyState == WebSocket.open) {
+      // 连接看似健在: 可能只是抖动, 但也可能 TCP 已半开 → 探活
+      _log('info', 'onNetworkRestored(): 连接看似健在, 心跳探活');
+      try {
+        _sendRaw({'type': 'pair_status_query', 'client_ts': _ts()});
+      } catch (e) {
+        _log('warn', 'onNetworkRestored(): 探活发送失败, 强制重连: $e');
+        await _forceReconnect();
+      }
+      return;
+    }
+    _log('info', 'onNetworkRestored(): 清空退避并立即重连');
+    await _forceReconnect();
+  }
+
+  Future<void> _forceReconnect() async {
+    _backoff.reset();
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    final old = _socket;
+    _socket = null;
+    unawaited(old?.close());
+    try {
+      await connect();
+    } catch (e) {
+      _log('warn', '网络恢复后重连失败, 交给退避: $e');
+      _scheduleReconnect();
     }
   }
 
@@ -414,7 +454,7 @@ class RelayClient {
       );
     }
 
-    _reconnectAttempts = 0;
+    _backoff.reset();
     _reconnectTimer?.cancel();
     _heartbeatTimer?.cancel();
     try {
@@ -1022,28 +1062,55 @@ class RelayClient {
 
   void _scheduleReconnect() {
     if (_intentionallyClosed) return;
-    if (_reconnectAttempts >= _maxReconnectAttempts) {
+    if (_reconnectTimer != null) return; // 已有重连定时器在走, 去重
+    if (_backoff.attempts >= ReconnectPolicy.maxAttempts) {
+      _log('warn', '重连次数耗尽 (${_backoff.attempts}) → error');
+      if (!_errorController.isClosed) {
+        _errorController.add('重连失败次数过多, 请检查网络或重新登录');
+      }
       _setState(RelayConnectionState.error);
       return;
     }
-    _reconnectAttempts++;
+    final delay = _backoff.nextDelay();
     _setState(RelayConnectionState.reconnecting);
-    final delay = Duration(
-      seconds: min(30, pow(2, _reconnectAttempts).toInt()),
+    _log(
+      'info',
+      'Reconnect in ${delay.inMilliseconds}ms '
+      '(#${_backoff.attempts}, 指数退避+抖动)',
     );
-    _log('info', 'Reconnect in ${delay.inSeconds}s (#$_reconnectAttempts)');
-    _reconnectTimer?.cancel();
     _reconnectTimer = Timer(delay, () async {
+      _reconnectTimer = null;
       try {
         await connect();
       } catch (e) {
         _log('warn', '重连尝试失败: $e');
-        _scheduleReconnect();
       }
     });
   }
 
+  /// 鉴权类失败 (JWT 过期/未登录): 立即停手并置 error, 不进无限重试
+  void _onFatalAuthFailure(Object e) {
+    if (_intentionallyClosed) return;
+    _backoff.reset();
+    _reconnectTimer?.cancel();
+    _reconnectTimer = null;
+    _heartbeatTimer?.cancel();
+    _log('error', '鉴权失败, 停止重连: ${_trunc(e, 120)}');
+    if (!_errorController.isClosed) {
+      _errorController.add('登录已过期, 请重新登录: ${_trunc(e, 120)}');
+    }
+    final s = _socket;
+    _socket = null;
+    unawaited(s?.close());
+    _setState(RelayConnectionState.error);
+  }
+
   void _onError(dynamic error) {
+    // 鉴权类错误不重试 (重试也是同一个 401)
+    if (error is AccountAuthExpiredException) {
+      _onFatalAuthFailure(error);
+      return;
+    }
     _log('error', 'WebSocket error: $error');
     if (!_errorController.isClosed) _errorController.add('$error');
     _setState(RelayConnectionState.error);
