@@ -1776,8 +1776,11 @@ class RelayClient {
     final future = _doV4Handshake();
     _v4HandshakeFuture = future;
     // 失败允许重试: 清除单飞记录
+    // (handler 须返回 Map: 否则握手失败时 catchError 产物会以 Null
+    // 完成并抛一枚多余的未处理异步 TypeError；返回值被丢弃，不改行为)
     future.catchError((_) {
       if (identical(_v4HandshakeFuture, future)) _v4HandshakeFuture = null;
+      return <String, dynamic>{};
     });
     return future;
   }

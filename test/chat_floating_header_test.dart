@@ -1,13 +1,23 @@
 // 聊天页三段式悬浮胶囊 Header + 上下文用量弹窗"压缩"按钮 widget 测试。
 // (不跑 golden; 只验结构存在性与回调触发)
 import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'package:zcode_app/core/services/glm_quota_service.dart';
 import 'package:zcode_app/features/chat/widgets/chat_floating_header.dart';
 import 'package:zcode_app/features/chat/widgets/composer.dart';
+import 'package:zcode_app/providers/app_providers.dart';
 
-Widget _wrap(Widget child) => MaterialApp(
-  home: Scaffold(body: Center(child: child)),
+/// 用量详情弹窗内的 GLM 区块直接订阅 glmQuotaProvider；测试里用
+/// 空凭据/无会话的 notifier 截断，不走真实凭据与会话链。
+Widget _wrap(Widget child) => ProviderScope(
+  overrides: [
+    glmQuotaProvider.overrideWith(
+      (ref) => GlmQuotaNotifier(null, GlmQuotaService(), null),
+    ),
+  ],
+  child: MaterialApp(home: Scaffold(body: Center(child: child))),
 );
 
 void main() {
