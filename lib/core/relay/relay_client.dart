@@ -426,22 +426,7 @@ class RelayClient {
       );
     }
 
-    _reconnectAttempts = 0;
-    _reconnectTimer?.cancel();
-    _heartbeatTimer?.cancel();
-    try {
-      await _socket?.close();
-    } catch (_) {}
-    _socket = null;
-    // 卡死的 _connectFuture 必须清掉, 否则 connect() 会复用它
-    _connectFuture = null;
-    try {
-      await connect();
-      // bridge 重开由 _doConnect 认证成功后的钩子触发
-    } catch (e) {
-      _log('warn', 'revive(): 重连失败: $e');
-      _scheduleReconnect();
-    }
+    await _forceReconnect('revive()');
   }
 
   /// 断开连接
@@ -1031,9 +1016,54 @@ class RelayClient {
 
   void _startHeartbeat() {
     _heartbeatTimer?.cancel();
-    _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) {
-      // TODO: 确定心跳格式 (可能不需要, WS 自带 keepalive)
+    _heartbeatTimer = Timer.periodic(_heartbeatInterval, (_) async {
+      // pair_status_query 是网页端同款心跳: 30s 一次探活, 后台被系统
+      // 静默掐断的半开连接靠它发现, WS 自带的 keepalive 发现不了。
+      try {
+        if (_intentionallyClosed) return;
+        if (_state != RelayConnectionState.ready) return;
+        if (_socket == null || _socket!.readyState != WebSocket.open) {
+          return;
+        }
+        if (_livenessProbe != null) return; // 上一轮探活还没回, 不叠加
+        final lastFrame = _lastFrameAt;
+        if (lastFrame != null &&
+            DateTime.now().difference(lastFrame) <
+                const Duration(seconds: 45)) {
+          return; // 近期有帧 = 活着, 不探 (跟 revive 同一个 45s 口径)
+        }
+        final alive = await _probeLiveness();
+        if (!alive &&
+            !_intentionallyClosed &&
+            _state == RelayConnectionState.ready) {
+          _log('warn', '心跳探活无响应, 判定半开连接');
+          await _forceReconnect('心跳探活');
+        }
+      } catch (e) {
+        _log('warn', '心跳探活异常: $e');
+      }
     });
+  }
+
+  /// 强制重连: 关掉旧 socket、清掉卡死的 _connectFuture, 再 connect()。
+  /// 调用方负责记“为什么重连”的日志, 这里只记重连本身失败。
+  Future<void> _forceReconnect(String label) async {
+    _reconnectAttempts = 0;
+    _reconnectTimer?.cancel();
+    _heartbeatTimer?.cancel();
+    try {
+      await _socket?.close();
+    } catch (_) {}
+    _socket = null;
+    // 卡死的 _connectFuture 必须清掉, 否则 connect() 会复用它
+    _connectFuture = null;
+    try {
+      await connect();
+      // bridge 重开由 _doConnect 认证成功后的钩子触发
+    } catch (e) {
+      _log('warn', '$label: 重连失败: $e');
+      _scheduleReconnect();
+    }
   }
 
   void _scheduleReconnect() {
