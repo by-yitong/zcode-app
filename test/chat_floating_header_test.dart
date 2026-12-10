@@ -158,7 +158,9 @@ void main() {
     expect(find.text('文件树'), findsNothing);
   });
 
-  testWidgets('上下文用量弹窗: 压缩按钮关闭弹窗并触发 onCompact', (tester) async {
+  // 「上下文用量」弹窗已并入统一的用量详情表 (usage_detail_sheet.dart):
+  // 点用量环打开「用量详情」, 里面的「压缩」按钮关表并触发 onCompact。
+  testWidgets('用量详情弹窗: 压缩按钮关闭弹窗并触发 onCompact', (tester) async {
     var compacted = false;
     await tester.pumpWidget(
       _wrap(
@@ -171,13 +173,13 @@ void main() {
 
     await tester.tap(find.byType(ContextLengthIndicator));
     await tester.pumpAndSettle();
-    expect(find.text('上下文用量'), findsOneWidget);
+    expect(find.text('用量详情'), findsOneWidget);
     expect(find.text('压缩'), findsOneWidget);
 
     await tester.tap(find.text('压缩'));
     await tester.pumpAndSettle();
     expect(compacted, isTrue);
-    expect(find.text('上下文用量'), findsNothing); // 弹窗已关闭
+    expect(find.text('用量详情'), findsNothing); // 弹窗已关闭
   });
 
   testWidgets('onCompact 为 null → 压缩按钮隐藏', (tester) async {
@@ -190,7 +192,7 @@ void main() {
     );
     await tester.tap(find.byType(ContextLengthIndicator));
     await tester.pumpAndSettle();
-    expect(find.text('上下文用量'), findsOneWidget);
+    expect(find.text('用量详情'), findsOneWidget);
     expect(find.text('压缩'), findsNothing);
   });
 

@@ -1,98 +1,89 @@
-# ZCode API 协议规格 (实测验证)
+# ZCode API 协议规格
 
-> 通过 WebSocket 实际连接 zcode.z.ai 验证,非推测
-> 最后更新: probe 18/21/23 实测 (2026-06-15)
+> 当前实现以 ZCode 开源仓库 Relay V2 合约及本 App `RelayClient` 为准；旧 probe 记录只描述历史版本，不能直接视为当前行为。
+> 参考源码快照：`/home/admins/test/ZCode`，`main`，提交 `82a618d4`（2026-12-07）；本地 App 实现核对日期：2026-12-10。
+> 业务 RPC 的 V4 握手、命令、事件帧见 [v4-API协议规格.md](v4-API协议规格.md) 与 [v4-wire-format.md](v4-wire-format.md)。
 
-## 一、连接
+## 当前链路摘要
+
+```text
+账号 JWT → POST /api/v1/remote/token (role=terminal)
+         → WSS /api/v1/remote/ws2?token=…&mid=…
+         → auth_init / auth_ack → data 包 (bootstrap / bridge / RPC)
+         → workspace-bridge-open → rpc-frame (V4)
+```
+
+Relay 控制层与会话 V4 RPC 是两层协议：Relay 负责设备认证、配对、保活和转发；业务 RPC 在 `rpc-frame` 内传输。MCP 是 Agent 的工具接入协议，不等同于这条远控链路。
+
+## 一、连接与认证 (Relay V2)
 
 ```
-WebSocket: wss://zcode.z.ai/ws?mid={mid}&t={timestamp}
+POST https://zcode.z.ai/api/v1/remote/token
+Authorization: Bearer {zcodeJwtToken}
+Content-Type: application/json
+Body: {"role":"terminal"}
+
+WebSocket: wss://zcode.z.ai/api/v1/remote/ws2?token={terminalToken}&mid={mid}
 Headers:
-  Cookie: acw_tc=...; _c_WBKFRo=...; (从浏览器获取)
   Origin: https://zcode.z.ai
   User-Agent: Mozilla/5.0 ...
 ```
 
-- `mid` 是设备 ID,从 URL 参数获取
-- `t` 是当前毫秒时间戳 (可选,用于 URL 缓存控制)
-- Cookie 是会话认证,必须携带
-- **Cookie 易过期 (实测 probe23, 2026-06-15)** — `acw_tc` 由服务端 `Set-Cookie` 下发但 `Max-Age=1800` (30 分钟)；页面 JS 另会种 `_c_WBKFRo` 反爬 cookie (脚本/服务端请求拿不到)。仅凭 HTTP 取到的新鲜 `acw_tc` 连 WS，服务器**不发** `auth_challenge` (静默丢弃)；早期 probe 硬编码的整套 `sid/hash/mid+cookie` 现已整体失效。结论：APP 不能缓存凭据长期复用，必须持有有效会话 (浏览器实时 cookie 或重新走登录态)。
-- **无 REST API 端点** — zcode.z.ai 是 Next.js 前端,所有业务只走 WebSocket
+- 设备 `device_sid` 与 `mid` 来自远控设备记录；HTTP token 接口使用账号 JWT 换取短时 terminal token。不要把 OAuth 模型供应商 token 与 relay token 混为一谈。
+- WebSocket query 至少包含 `token`、`mid`；当前 App 不依赖浏览器 Cookie 或旧 URL 的 `sid/hash` HMAC 凭据。
+- 上游合约定义 `client_ts` 为 Unix 秒。**本地当前实现 `_ts()` 返回毫秒**，并用于 `auth_init`、心跳和 `data` 封装；这是与上游 schema 不一致的待处理项，发送前应统一为秒并验证真实 relay 兼容性。
+- Relay 有 HTTP 设备注册/列表/删除及 token 接口；workspace、bridge、RPC 等远控业务仍通过 WebSocket。
 
-## 二、认证流程 (4 步握手)
+### auth_init / auth_ack
 
 ### Step 1: 客户端 → auth_init
 ```json
 {
   "type": "auth_init",
-  "role": "terminal",
   "device_sid": "d_xxxxx",
   "meta": {
     "platform": "web",
     "version": "3.0.1",
     "name": "mobile-browser"
   },
-  "client_ts": 1781500000000
+  "client_ts": 1781500000
 }
 ```
 
-### Step 2: 服务器 → auth_challenge
-```json
-{
-  "type": "auth_challenge",
-  "server_ts": 1781500000,
-  "nonce": "随机字符串"
-}
-```
+Relay V2 使用预先签发的 terminal token；这条链路不进行 `auth_challenge` / `auth_response` HMAC 握手，也不在 `auth_init` 中传 `role`。
 
-### Step 3: 客户端 → auth_response
-```json
-{
-  "type": "auth_response",
-  "device_sid": "d_xxxxx",
-  "proof": "base64url编码的HMAC",
-  "client_ts": 1781500000000
-}
-```
-
-**proof 计算公式 (已验证正确):**
-```
-key  = UTF8(passHash)                        // passHash = URL hash 参数 URL-decode 后
-data = UTF8("{nonce}|terminal|{device_sid}") // 注意分隔符是 |
-proof = base64url(HMAC-SHA256(key, data))     // base64url: 无 padding, +→-, /→_
-```
-
-### Step 4: 服务器 → auth_ack
+服务端确认：
 ```json
 {
   "type": "auth_ack",
-  "server_ts": 1781500000,
   "device_sid": "d_xxxxx",
-  "terminal_sid": "t_xxxxx",    // 服务端分配的终端会话ID
+  "terminal_sid": "t_xxxxx",
   "pair_status": "matched"
 }
 ```
+`pair_status` 为 `waiting` 或 `matched`；收到 `auth_ack` 仅表示认证完成，是否可转发业务帧还取决于配对状态。
 
-## 三、数据通信层
+## 二、数据通信层
 
 认证后的所有消息通过 `data` 类型包裹:
 
 ```json
 {
   "type": "data",
-  "server_ts": 1781500000,     // 服务器回传时带
   "payload": {
     "zcode_type": "xxx-request",
     "requestId": "唯一ID",
     ...其他字段
   },
-  "client_ts": 1781500000000   // 客户端发送时带
+  "client_ts": 1781500000   // Unix 秒；可选
 }
 ```
 
-请求/响应通过 `requestId` 配对。
+请求/响应通过 payload 的 `requestId` 配对。Relay 外层 schema 对 `data` 和 `payload` 做 JSON 校验；上游允许相应时间戳字段省略。
 
-## 四、已验证的 API 消息
+## 四、旧版 API 消息记录（历史）
+
+本节的字段样例来自 2026-06 旧版 relay 探测；除与文末当前实现核对章节明确对齐的消息外，不作为当前 schema。当前 app payload 以开源仓库 packages/shared/src/validation.ts 为准。
 
 ### 4.1 Bootstrap — 获取工作区和任务列表 ✅
 
@@ -238,7 +229,7 @@ rpc-frame: type=200 (Init), data=null
 }
 ```
 
-### 4.5 RPC Frame — 二进制 RPC 协议 ⚠️
+### 4.5 旧版 RPC Frame 记录（当前 V4 传输见 v4-wire-format.md）
 
 这是 **ZCode 内部 IPC 协议**,不是简单的二进制帧头。
 rpc-frame 的 `dataBase64` 字段包含自描述的序列化数据。
@@ -650,7 +641,7 @@ interface MobileViewState {
 }
 ```
 
-## 七、URL 参数 → 认证凭据映射
+## 七、旧版 URL 参数与认证调查（历史）
 
 zcode 客户端 JS (`index-DMg1tzSS.js`) 实测：URL query 存在**两条互斥的认证入口**，由 `remoteControlToken` 是否存在分派：
 
@@ -706,7 +697,7 @@ authorizeUrl: <VITE_ZAI_OAUTH_ORIGIN>  // chat.z.ai
 
 代码中 OAuth 全部绑在**模型供应商授权**上 (`oauth_provider_inactive` / `zai-auth→z.ai` / `oauth→bigmodel` / `BigModel 账号未注册`) —— 它是用户登录智谱账号拿 API key 调 GLM 的流程，**不是**获取 remoteControlToken / relayOrigin 的设备登录。静态分析文档第二节"OAuth 认证 - 用于获取 access_token"和"remoteControlToken/relayOrigin 通过 OAuth 流程获取"的描述是错的，应以此处为准。
 
-## 八、完整的连接时序
+## 八、旧版连接时序（历史）
 
 ```
 客户端                                    Relay 服务器                    ZCode 桌面端
@@ -739,7 +730,7 @@ authorizeUrl: <VITE_ZAI_OAUTH_ORIGIN>  // chat.z.ai
   │←── rpc-frame (OK: 完成) ─────────────────┤←── IPC response ────────────┤
 ```
 
-## 九、关键发现和注意事项
+## 九、旧版 probe 结论（需按当前版本复核）
 
 1. **没有 HTTP REST API** — 所有业务操作 (发消息、获取历史等) 只能通过 WebSocket + RPC bridge
 2. **Bridge 依赖桌面端在线** — ZCode 桌面端 host process 必须运行并连接到 relay
@@ -753,7 +744,7 @@ authorizeUrl: <VITE_ZAI_OAUTH_ORIGIN>  // chat.z.ai
 10. **认证只需 auth_init + acw_tc** — WS 连上后**必须先发 `auth_init`** 才会收到 `auth_challenge`; 不发则服务器静默不回 (probe25/probe_rpc 首版都栽在这)。
 11. **无文件 RPC / mode 可热改** — 见 §5.5 订正: 没有文件列举 RPC (移动端做不了真 @文件); `session/setMode`、`session/setModel` 存在, 已有会话能改模式/模型。
 
-## 十、待验证 (Phase 2)
+## 十、旧版待验证清单（已过期，勿作为当前计划）
 
 - [ ] RPC 方法参数正确格式 (特别是 getTaskSnapshot 的 model 字段)
 - [ ] sendPrompt 的流式事件接收 (需要先建立 EventListen)
@@ -763,3 +754,47 @@ authorizeUrl: <VITE_ZAI_OAUTH_ORIGIN>  // chat.z.ai
 - [ ] 事件订阅的完整事件类型列表
 - [ ] 独立 device_sid 的注册方式 (避免和桌面端冲突)
 - [ ] **凭据保鲜方案** — acw_tc 30 分钟过期；需确定 APP 如何在无浏览器的情况下获得/刷新有效会话 (⚠️ 已订正: 仅 acw_tc + auth_init 即可认证, 见 §9 #8; probe23 "acw_tc 不足"是漏发 auth_init 的 bug)
+
+## 当前实现核对（2026-12-10）
+
+以下结论由开源仓库 Relay V2 合约、其 Web 客户端，以及本 App 当前代码交叉核对。开源仓库快照为 main@82a618d4（2026-12-07）；本轮是源码静态比对，不代表对线上服务做了实测。
+
+### 账号与设备接口
+
+开源仓库 packages/shared/src/web-remote-relay/contract.ts 定义 Relay V2 HTTP 操作：
+
+| 操作 | 方法与路径 | 认证/参数 |
+|---|---|---|
+| 注册设备 | POST /api/v1/remote/device | {device_mid} |
+| 设备列表 | GET /api/v1/remote/device | Bearer 账号 JWT |
+| 删除设备 | POST /api/v1/remote/device/delete | {device_sid} |
+| 签发终端票据 | POST /api/v1/remote/token | Bearer 账号 JWT，请求 {role:"terminal"} |
+
+成功响应使用 {code:0,msg,data} 包装；terminal token 响应含 token 与有效期。App 在 lib/core/network/zcode_account_api.dart 实现 token 获取。OAuth 登录得到的账号 JWT 与 Relay terminal token 用途不同。
+
+### Relay V2 WebSocket
+
+- 地址：wss://zcode.z.ai/api/v1/remote/ws2?token={terminalToken}&mid={deviceMid}。
+- 客户端发送 auth_init（device_sid、可选 meta、client_ts）；当前 Web/App 形态均不带 role。
+- 服务端回 auth_ack，含 device_sid 与 pair_status（waiting / matched）。认证成功不等于已配对或 bridge 已就绪。
+- V2 不使用旧版 auth_challenge / auth_response HMAC 流程；认证凭据是 query 中的短时 terminal token。
+- 配对后以 pair_status_query 查询状态；业务消息采用 {type:"data",payload,client_ts?} 外层封装。Relay 合约把时间戳定义为 Unix 秒。
+- **已发现的本地差异**：RelayClient._ts()（lib/core/relay/relay_client.dart）返回 Unix 毫秒，并用于 auth_init、保活及 data。上游 schema 限定 Unix 秒，应统一并实测，避免误报为符合 schema。
+
+### 业务消息与 V4 RPC
+
+开源 packages/shared/src/validation.ts 定义并校验当前 app payload，包括：
+
+- bootstrap-request/response、workspace-list-request/response。
+- workspace-bridge-open/ready/error、workspace-reconnect-request/response。
+- mobile-view-state-update、platform-request/response。
+- V4 rpc-frame 分片传输及 rpc-frame-ack，含 bridge 身份、序号、分片信息和校验字段；不能再用本文件旧版 4.5 中的简化单帧格式代替。
+
+当前 App RPC 顺序是 bridge ready → 等待 RPC Init → helloConversationV4 → initializeConversationV4 → 注册动态事件 → subscribeConversationV4 → sendConversationCommandV4。命令 envelope、事件帧与 ACK 规则以独立 V4 文档为准。
+
+### 已确认与待处理
+
+- **协议匹配**：App 当前使用的 Relay V2 路径、terminal token、认证消息、配对探活、data 封装、工作区 bridge 与 V4 RPC，在开源仓库均有相应合约/实现。
+- **需要修复**：统一 _ts() 的秒/毫秒单位，并验证线上行为；检查 Relay 外层每个时间字段，不要将 RPC 业务时间戳一并误改。
+- **需要运行时验证**：本轮只做源码静态比对，未连接生产 Relay；token 过期、并发设备踢线、bridge 独占等行为不从旧 probe 推断。
+- **历史清理**：本文前面的 2026-06 方法目录、旧字段示例和待验证项目仍供追溯；新接入请使用 Relay V2 与 V4 章节/规格。

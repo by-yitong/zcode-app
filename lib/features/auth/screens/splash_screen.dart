@@ -4,10 +4,12 @@ import 'package:go_router/go_router.dart';
 
 import '../../../../core/logging/app_logger.dart';
 import '../../../../core/network/zcode_account_api.dart';
+import '../../../../data/models/zcode_session.dart';
 import '../../../../shared/entry_workspace.dart';
 import '../../../../shared/theme/app_design_tokens.dart';
 import '../../../../shared/theme/app_router.dart';
 import '../../../providers/app_providers.dart';
+import 'device_picker_screen.dart';
 
 /// 启动页 — 黑底 + Z logo,与原生 launch_background.xml 无缝衔接。
 /// 检查 session → 连接 relay → 加载工作区 → 进入主页。
@@ -57,6 +59,37 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
         _routeWithoutSession();
       },
     );
+  }
+
+  /// 有已保存会话时的路由: 先确认那台电脑还在线。
+  ///
+  /// 设备列表接口秒级返回。电脑已离线 → 直接去设备选择页 (别的电脑可以直接选),
+  /// 不用等连接超时才看到错误页; 查询失败 / 超时 / 登记已不存在 → 照旧连接,
+  /// 由连接流程给出结果。
+  Future<void> _routeWithSession(ZcodeSession session) async {
+    if (!mounted) return;
+    setState(() => _status = '正在连接服务器...');
+    if (await _deviceKnownOffline(session) && mounted) {
+      appLog.i('[Splash] 上次连接的电脑已离线, 进入设备选择页');
+      context.go(AppRoutes.devicePicker);
+      return;
+    }
+    if (!mounted) return;
+    _connectRelay();
+  }
+
+  Future<bool> _deviceKnownOffline(ZcodeSession session) async {
+    try {
+      final account = await ref.read(secureStorageProvider).getAccount();
+      if (account == null || account.jwt.isEmpty) return false;
+      final devices = await ZcodeAccountApi()
+          .listDevices(jwtOverride: account.jwt)
+          .timeout(const Duration(seconds: 4));
+      return DevicePickerScreen.isKnownOffline(devices, session.deviceSid);
+    } catch (e) {
+      appLog.d('[Splash] 设备在线状态没查到, 照常连接: $e');
+      return false;
+    }
   }
 
   /// 无有效会话时的路由:
@@ -132,19 +165,34 @@ class _SplashScreenState extends ConsumerState<SplashScreen>
 
       // 2) 选定入口工作区 (上次打开 / 默认) 并开它的 bridge → RPC ready
       //    模型/技能都依赖 _rpcCall, 必须先开 bridge
-      final workspaces = ref.read(workspaceListProvider).valueOrNull;
       final repo = ref.read(workspaceRepositoryProvider);
-      final entry = await pickEntryWorkspace(workspaces ?? const []);
-      if (entry != null && repo != null) {
-        // 更新选中工作区 (聊天页标题/identity 用)
-        ref.read(selectedWorkspaceProvider.notifier).state = entry;
+      var entry = await pickEntryWorkspace(
+        ref.read(workspaceListProvider).valueOrNull ?? const [],
+      );
+      // 桌面端只开着草稿对话时, bootstrap 里没有项目工作区: 先借草稿工作区把桥
+      // 打开 — 全局项目树 (含历史项目) 是 RPC, 读到了才能定入口
+      final host = entry ?? ref.read(workspaceListProvider.notifier).bridgeHost;
+      if (host != null && repo != null) {
         try {
           // 远程工作区 bridge-open 必须传 identity (3.7.7 实测), 本地工作区两者相同
-          await repo.openWorkspace(entry.workspaceIdentity);
+          await repo.openWorkspace(host.workspaceIdentity);
         } catch (e) {
           // bridge 失败不阻塞进入
           appLog.w('[Splash] 入口工作区 bridge 打开失败 (不阻塞): $e');
         }
+      }
+      if (entry == null && host != null) {
+        await ref.read(workspaceListProvider.notifier).loadTree();
+        if (!mounted) return;
+        entry = await pickEntryWorkspace(
+          ref.read(workspaceListProvider).valueOrNull ?? const [],
+        );
+        // 一个项目都没有 (桌面端只开着草稿对话): 进那个草稿对话
+        entry ??= host;
+      }
+      if (entry != null) {
+        // 更新选中工作区 (聊天页标题/identity 用)
+        ref.read(selectedWorkspaceProvider.notifier).state = entry;
       }
 
       if (!mounted) return;

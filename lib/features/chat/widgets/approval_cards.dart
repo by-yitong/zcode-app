@@ -42,11 +42,11 @@ class ApprovalCard extends StatelessWidget {
   }
 
   Color _riskColor() {
+    // 状态色走 token (深浅两套主题都成立): 高危 = danger, 中危 = warning
     return switch (perm.riskLevel) {
-      'critical' => Colors.red.shade700,
-      'high' => Colors.red,
-      'medium' => Colors.orange,
-      _ => Colors.blue,
+      'critical' || 'high' => AppColors.danger,
+      'medium' => AppColors.warning,
+      _ => AppColors.accent,
     };
   }
 

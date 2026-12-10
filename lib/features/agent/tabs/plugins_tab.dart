@@ -47,7 +47,7 @@ class PluginsTabState extends ConsumerState<PluginsTab>
       onRetry: () => ref.read(pluginsProvider.notifier).load(),
       emptyIcon: Icons.extension_outlined,
       emptyTitle: '暂无插件',
-      emptySubtitle: '点击右上角商店图标, 从插件市场安装',
+      emptySubtitle: '点击右上角商店图标，从插件市场安装',
       builder: (data) {
         return Column(
           children: [

@@ -6,7 +6,7 @@ import 'package:dio/dio.dart';
 class AccountAuthExpiredException implements Exception {
   final String message;
 
-  AccountAuthExpiredException([this.message = '账号认证已过期, 请重新登录']);
+  AccountAuthExpiredException([this.message = '账号认证已过期，请重新登录']);
 
   @override
   String toString() => 'AccountAuthExpiredException: $message';

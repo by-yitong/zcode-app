@@ -13,6 +13,7 @@ import '../../features/settings/screens/settings_screen.dart';
 import '../../providers/app_providers.dart';
 import '../../shared/theme/app_design_tokens.dart';
 import '../../shared/entry_workspace.dart';
+import '../widgets/app_empty_state.dart';
 
 /// 路由名称
 class AppRoutes {
@@ -46,7 +47,12 @@ final goRouterProvider = GoRouter(
     ),
     GoRoute(
       path: AppRoutes.accountLogin,
-      builder: (context, state) => const AccountLoginScreen(),
+      // 登录页的「中国 / 全球」通过 ?provider=zai|bigmodel 传入, 进页即开始授权
+      builder: (context, state) => AccountLoginScreen(
+        initialProvider: AccountLoginScreen.providerFromName(
+          state.uri.queryParameters['provider'],
+        ),
+      ),
     ),
     GoRoute(
       path: AppRoutes.devicePicker,
@@ -134,7 +140,26 @@ class _HomeRedirectScreenState extends ConsumerState<HomeRedirectScreen> {
         await ref.read(workspaceListProvider.notifier).load();
         workspaces = ref.read(workspaceListProvider).valueOrNull;
       }
-      final entry = await pickEntryWorkspace(workspaces ?? const []);
+      var entry = await pickEntryWorkspace(workspaces ?? const []);
+      // 没有项目工作区: 桌面端可能只开着草稿对话 — 借它开桥, 读到全局项目树
+      // (含历史项目) 后再定入口; 一个项目都没有就进那个草稿对话
+      final host = ref.read(workspaceListProvider.notifier).bridgeHost;
+      if (entry == null && host != null) {
+        final repo = ref.read(workspaceRepositoryProvider);
+        if (repo != null) {
+          try {
+            await repo.openWorkspace(host.workspaceIdentity);
+          } catch (e) {
+            appLog.w('[Home] 工作区 bridge 打开失败 (不阻塞): $e');
+          }
+          await ref.read(workspaceListProvider.notifier).loadTree();
+          if (!mounted) return;
+          entry = await pickEntryWorkspace(
+            ref.read(workspaceListProvider).valueOrNull ?? const [],
+          );
+        }
+        entry ??= host;
+      }
       if (!mounted) return;
       if (entry != null) {
         ref.read(selectedWorkspaceProvider.notifier).state = entry;
@@ -142,7 +167,9 @@ class _HomeRedirectScreenState extends ConsumerState<HomeRedirectScreen> {
           '${AppRoutes.chat}?workspace=${Uri.encodeComponent(entry.workspaceKey)}',
         );
       } else {
-        setState(() => _error = '暂无可用工作区, 请确认桌面端在线后重试');
+        setState(
+          () => _error = '电脑端没有打开的工作区。请在电脑端 ZCode 打开一个项目或对话，然后重试',
+        );
       }
     } catch (e) {
       appLog.w('[Home] 工作区加载失败: $e');
@@ -155,67 +182,56 @@ class _HomeRedirectScreenState extends ConsumerState<HomeRedirectScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      backgroundColor: AppColors.darkBg,
-      body: Center(
+      body: SafeArea(
+        // 出错时用统一的空状态组件 (跟随主题, 深浅色都对); 内容不足一屏时垂直居中
         child: _error == null
-            ? Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  SizedBox(
-                    width: 22,
-                    height: 22,
-                    child: CircularProgressIndicator(
-                      color: Colors.white.withValues(alpha: 0.5),
-                      strokeWidth: 2,
-                    ),
-                  ),
-                  const SizedBox(height: 16),
-                  Text(
-                    '正在进入对话...',
-                    style: TextStyle(
-                      color: Colors.white.withValues(alpha: 0.4),
-                      fontSize: AppTextSizes.bodySm,
-                    ),
-                  ),
-                ],
-              )
-            : Padding(
-                padding: const EdgeInsets.all(AppSpacing.xl),
+            ? Center(
                 child: Column(
-                  mainAxisAlignment: MainAxisAlignment.center,
+                  mainAxisSize: MainAxisSize.min,
                   children: [
-                    const Icon(
-                      Icons.cloud_off_rounded,
-                      size: 48,
-                      color: Colors.white38,
+                    const SizedBox(
+                      width: 22,
+                      height: 22,
+                      child: CircularProgressIndicator(strokeWidth: 2),
                     ),
-                    const SizedBox(height: 16),
+                    const SizedBox(height: AppSpacing.lg),
                     Text(
-                      _error!,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(
-                        color: Colors.white60,
-                        fontSize: AppTextSizes.bodySm,
-                      ),
-                    ),
-                    const SizedBox(height: 24),
-                    FilledButton.icon(
-                      onPressed: _resolve,
-                      icon: const Icon(Icons.refresh_rounded, size: 18),
-                      label: const Text('重试'),
-                    ),
-                    const SizedBox(height: 8),
-                    TextButton(
-                      onPressed: () async {
-                        await ref.read(sessionProvider.notifier).logout();
-                        if (context.mounted) context.go(AppRoutes.login);
-                      },
-                      child: const Text(
-                        '切换账号',
-                        style: TextStyle(color: Colors.white54),
+                      '正在进入对话...',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: theme.colorScheme.onSurfaceVariant,
                       ),
                     ),
                   ],
+                ),
+              )
+            : LayoutBuilder(
+                builder: (context, constraints) => SingleChildScrollView(
+                  child: ConstrainedBox(
+                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    child: Center(
+                      child: Padding(
+                        padding: const EdgeInsets.only(top: AppSpacing.xxxl),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            AppEmptyState(
+                              icon: Icons.cloud_off_rounded,
+                              title: '未能进入对话',
+                              subtitle: _error,
+                              actionLabel: '重试',
+                              actionIcon: Icons.refresh_rounded,
+                              onAction: _resolve,
+                            ),
+                            // 换一台电脑再试: 保留账号与登录态
+                            TextButton(
+                              onPressed: () => context.go(AppRoutes.devicePicker),
+                              child: const Text('切换设备'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
                 ),
               ),
       ),

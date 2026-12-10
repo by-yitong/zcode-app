@@ -1352,7 +1352,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                           width: double.infinity,
                           height: 14,
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHigh,
+                            color: panelSurface(context),
                             borderRadius: BorderRadius.circular(4),
                           ),
                         ),
@@ -1361,7 +1361,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                           width: double.infinity,
                           height: 14,
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHigh,
+                            color: panelSurface(context),
                             borderRadius: BorderRadius.circular(4),
                           ),
                         ),
@@ -1370,7 +1370,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                           width: i.isEven ? 180 : 120,
                           height: 14,
                           decoration: BoxDecoration(
-                            color: theme.colorScheme.surfaceContainerHigh,
+                            color: panelSurface(context),
                             borderRadius: BorderRadius.circular(4),
                           ),
                         ),
@@ -1458,7 +1458,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
         // 整个 composer 是一个圆角卡片 (surface 填充, 与背景区分, 无边框)
         child: Container(
           decoration: BoxDecoration(
-            color: theme.colorScheme.surface,
+            // 浅色主题下用白色面板才和浅灰页面底分得开 (见 panelSurface)
+            color: panelSurface(context),
             borderRadius: BorderRadius.circular(AppRadius.lg),
           ),
           padding: const EdgeInsets.fromLTRB(

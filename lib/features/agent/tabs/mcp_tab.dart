@@ -659,14 +659,14 @@ class _McpEditorState extends ConsumerState<_McpEditor> {
             const SizedBox(height: AppSpacing.md),
             CapsField(
               controller: _args,
-              label: '参数 (每行一个, 可选)',
+              label: '参数 (每行一个，可选)',
               maxLines: 3,
               mono: true,
             ),
             const SizedBox(height: AppSpacing.md),
             CapsField(
               controller: _env,
-              label: '环境变量 KEY=value (每行一个, 可选)',
+              label: '环境变量 KEY=value (每行一个，可选)',
               maxLines: 3,
               mono: true,
             ),
@@ -680,7 +680,7 @@ class _McpEditorState extends ConsumerState<_McpEditor> {
             const SizedBox(height: AppSpacing.md),
             CapsField(
               controller: _headers,
-              label: '请求头 KEY=value (每行一个, 可选)',
+              label: '请求头 KEY=value (每行一个，可选)',
               maxLines: 3,
               mono: true,
             ),

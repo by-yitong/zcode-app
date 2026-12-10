@@ -1,137 +1,247 @@
 import 'package:flutter/material.dart';
 import 'package:go_router/go_router.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../../../core/network/zcode_account_api.dart';
 import '../../../../shared/theme/app_design_tokens.dart';
 import '../../../../shared/theme/app_router.dart';
+import '../../../shared/widgets/app_section_header.dart';
 
-/// 登录页 — 「连接 ZCode」引导 (账号链路, 桌面端 3.16+)
+/// 登录区域 — 与网页端登录页的「中国 / 全球」一致, 各对应一个登录平台
+enum _LoginRegion {
+  cn('中国', OAuthProvider.bigmodel),
+  global('全球', OAuthProvider.zai);
+
+  const _LoginRegion(this.label, this.provider);
+
+  final String label;
+  final OAuthProvider provider;
+}
+
+/// 登录页 — 账号登录引导 (账号链路, 桌面端 3.16+)
 ///
-/// 单一 CTA「账号登录」→ app 内 OAuth 授权 → 设备选择页 → 连接。
+/// 「中国 / 全球」选择登录平台 → 「去登录」→ app 内 OAuth 授权 (跳过登录平台
+/// 选择页, 直接开始授权) → 设备选择页 → 连接。
 /// 旧「扫码/URL + hash」链路已删除。
-class LoginScreen extends StatelessWidget {
+///
+/// 版式: 内容与网页端 /remote/v4 登录页一致 (品牌标 + 产品名 / 标题、说明、
+/// 区域切换、主按钮), 但不套卡片 — 直接排在页面背景上, 整体垂直居中。
+/// 「如何连接」是 App 独有的补充说明 (网页端由桌面端二维码进入, 不需要)。
+class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
+
+  /// 默认选中的登录区域 (与网页端一致)
+  static const defaultRegion = _LoginRegion.cn;
+
+  @override
+  State<LoginScreen> createState() => _LoginScreenState();
+}
+
+class _LoginScreenState extends State<LoginScreen> {
+  /// 上次选的登录区域存在本地偏好里 (下次进登录页沿用)
+  static const _regionPrefKey = 'lastLoginRegion';
+
+  _LoginRegion _region = LoginScreen.defaultRegion;
+
+  @override
+  void initState() {
+    super.initState();
+    _restoreRegion();
+  }
+
+  Future<void> _restoreRegion() async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final name = prefs.getString(_regionPrefKey);
+      final saved = _LoginRegion.values
+          .where((r) => r.name == name)
+          .firstOrNull;
+      if (saved != null && mounted) setState(() => _region = saved);
+    } catch (_) {
+      // 偏好读不到就用默认区域
+    }
+  }
+
+  void _selectRegion(_LoginRegion region) {
+    setState(() => _region = region);
+    SharedPreferences.getInstance()
+        .then((prefs) => prefs.setString(_regionPrefKey, region.name))
+        .catchError((_) => false);
+  }
+
+  /// 品牌标边长 (网页端登录页图标的大小)
+  static const double _brandSize = AppSpacing.lg + AppSpacing.xl;
+
+  void _login() {
+    context.go('${AppRoutes.accountLogin}?provider=${_region.provider.name}');
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
-        child: SingleChildScrollView(
-          padding: const EdgeInsets.all(AppSpacing.xl),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              const SizedBox(height: AppSpacing.xxl),
-              // 品牌块
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.primaryContainer,
-                  borderRadius: BorderRadius.circular(AppRadius.lg),
-                ),
-                child: Icon(
-                  Icons.terminal,
-                  size: 32,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
-              const SizedBox(height: 20),
-              Text(
-                '连接 ZCode',
-                style: theme.textTheme.headlineSmall?.copyWith(
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              const SizedBox(height: AppSpacing.sm),
-              Text(
-                '登录与桌面端相同的账号, 远程控制你的电脑',
-                style: theme.textTheme.bodyMedium?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-
-              const SizedBox(height: AppSpacing.xl),
-
-              // 主 CTA — 唯一入口
-              FilledButton.icon(
-                onPressed: () => context.go(AppRoutes.accountLogin),
-                icon: const Icon(Icons.login_rounded),
-                label: const Text('账号登录'),
-                style: FilledButton.styleFrom(
-                  padding: const EdgeInsets.symmetric(vertical: 14),
-                ),
-              ),
-
-              const SizedBox(height: AppSpacing.xl),
-              const Divider(),
-              const SizedBox(height: AppSpacing.md),
-
-              // 帮助卡 (仪表盘卡片风格: 圆角 + 浅底)
-              Container(
-                padding: const EdgeInsets.all(AppSpacing.lg),
-                decoration: BoxDecoration(
-                  color: theme.colorScheme.surfaceContainerHighest,
-                  borderRadius: BorderRadius.circular(AppRadius.md),
-                ),
+        child: LayoutBuilder(
+          builder: (context, constraints) => SingleChildScrollView(
+            child: ConstrainedBox(
+              // 内容不足一屏时撑满, 让内容整体垂直居中
+              constraints: BoxConstraints(minHeight: constraints.maxHeight),
+              child: Padding(
+                padding: const EdgeInsets.all(AppSpacing.xl),
                 child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
+                    // 品牌标 + 产品名 / 标题
                     Row(
                       children: [
-                        Icon(
-                          Icons.help_outline,
-                          size: 18,
-                          color: theme.colorScheme.primary,
+                        Image.asset(
+                          'assets/images/app_icon.png',
+                          width: _brandSize,
+                          height: _brandSize,
                         ),
+                        const SizedBox(width: AppSpacing.md),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                'ZCode',
+                                style: theme.textTheme.labelLarge?.copyWith(
+                                  fontSize: AppTextSizes.label,
+                                  fontWeight: FontWeight.w500,
+                                  color: theme.colorScheme.onSurface,
+                                ),
+                              ),
+                              Text(
+                                '登录后继续使用远程控制',
+                                style: theme.textTheme.titleMedium?.copyWith(
+                                  fontSize: AppTextSizes.title,
+                                  fontWeight: FontWeight.w500,
+                                  letterSpacing: 0,
+                                  height: 1.3,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: AppSpacing.xl),
+                    Text(
+                      '请使用与电脑端相同的登录平台和账号。',
+                      style: theme.textTheme.bodyMedium?.copyWith(
+                        fontSize: AppTextSizes.bodySm,
+                        height: 1.6,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                    const SizedBox(height: AppSpacing.xl),
+                    Row(
+                      children: [
+                        Expanded(child: _regionOption(theme, _LoginRegion.cn)),
                         const SizedBox(width: AppSpacing.sm),
-                        Text('如何连接', style: theme.textTheme.titleSmall),
+                        Expanded(
+                          child: _regionOption(theme, _LoginRegion.global),
+                        ),
                       ],
                     ),
                     const SizedBox(height: AppSpacing.md),
-                    _step(context, '1', '桌面端登录 Z.ai 或 BigModel 账号, 并开启远程控制'),
-                    _step(context, '2', '点「账号登录」, 在 app 内完成同一账号授权'),
-                    _step(context, '3', '选择你的电脑设备即可连接'),
+                    // 主 CTA — 唯一入口
+                    FilledButton.icon(
+                      onPressed: _login,
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size.fromHeight(
+                          AppTouch.comfortable,
+                        ),
+                        textStyle: theme.textTheme.labelLarge?.copyWith(
+                          fontSize: AppTextSizes.body,
+                        ),
+                      ),
+                      icon: const Icon(
+                        Icons.login_rounded,
+                        size: AppSpacing.lg,
+                      ),
+                      label: const Text('去登录'),
+                    ),
+                    const SizedBox(height: AppSpacing.xxl),
+                    // 补充说明: 首次使用需先在电脑端开启远程控制
+                    const AppSectionHeader(title: '如何连接'),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: AppSpacing.xs,
+                      ),
+                      child: Column(
+                        children: [
+                          _step(context, '1', '在电脑端登录 ZCode，并开启远程控制'),
+                          const SizedBox(height: AppSpacing.md),
+                          _step(context, '2', '在这里登录同一个账号'),
+                          const SizedBox(height: AppSpacing.md),
+                          _step(context, '3', '选择你的电脑'),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
               ),
-            ],
+            ),
           ),
         ),
       ),
     );
   }
 
-  /// 帮助步骤行: primary 色圆形序号 + 说明文字
+  /// 登录区域选项: 选中的带描边并提亮底色, 未选中为纯文字 (网页端同款两态)
+  Widget _regionOption(ThemeData theme, _LoginRegion region) {
+    final selected = _region == region;
+    return OutlinedButton(
+      onPressed: () => _selectRegion(region),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: theme.colorScheme.onSurface,
+        backgroundColor: selected
+            ? theme.colorScheme.surfaceContainerHighest
+            : Colors.transparent,
+        side: BorderSide(
+          color: selected ? theme.colorScheme.outline : Colors.transparent,
+        ),
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(AppRadius.sm),
+        ),
+        minimumSize: const Size.fromHeight(AppTouch.min),
+        textStyle: theme.textTheme.labelLarge,
+      ),
+      child: Text(region.label),
+    );
+  }
+
+  /// 步骤行: mono 序号 (步骤号属于元信息) + 说明, 基线对齐
   Widget _step(BuildContext context, String num, String text) {
     final theme = Theme.of(context);
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 6),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Container(
-            width: 18,
-            height: 18,
-            decoration: BoxDecoration(
-              color: theme.colorScheme.primary.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-            ),
-            child: Center(
-              child: Text(
-                num,
-                style: TextStyle(
-                  fontSize: AppTextSizes.caption,
-                  fontWeight: FontWeight.bold,
-                  color: theme.colorScheme.primary,
-                ),
-              ),
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.baseline,
+      textBaseline: TextBaseline.alphabetic,
+      children: [
+        Text(
+          num,
+          style: AppText.mono(
+            context,
+            size: AppTextSizes.monoSm,
+            weight: FontWeight.w600,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+        const SizedBox(width: AppSpacing.md),
+        Expanded(
+          child: Text(
+            text,
+            style: theme.textTheme.bodyMedium?.copyWith(
+              fontSize: AppTextSizes.bodySm,
+              height: 1.5,
+              color: theme.colorScheme.onSurfaceVariant,
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(child: Text(text, style: theme.textTheme.bodySmall)),
-        ],
-      ),
+        ),
+      ],
     );
   }
 }

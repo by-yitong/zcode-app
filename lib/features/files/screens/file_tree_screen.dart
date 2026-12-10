@@ -55,7 +55,7 @@ class _FileTreeScreenState extends ConsumerState<FileTreeScreen> {
               onToggleShowIgnored: ctrl.toggleShowIgnored,
               onRefresh: ctrl.refresh,
             ),
-            const Divider(height: 1),
+            // 工具行与树之间不画分隔线: 搜索框的填充面已经把两区分开
             Expanded(child: _body(state, gitOk)),
           ],
         ),
@@ -123,7 +123,9 @@ class _FileTreeScreenState extends ConsumerState<FileTreeScreen> {
 
   void _onTap(FileTreeNode node) {
     if (node.entry.isDirectory) {
-      ref.read(fileTreeProvider(widget.treeRef).notifier).toggleDir(node.entry.path);
+      ref
+          .read(fileTreeProvider(widget.treeRef).notifier)
+          .toggleDir(node.entry.path);
       return;
     }
     context.push(filePreviewRouteUrl(node.entry.path, workspace: _ws));
@@ -192,7 +194,10 @@ class _ToolRowState extends State<_ToolRow> {
   Widget build(BuildContext context) {
     return Padding(
       padding: const EdgeInsets.fromLTRB(
-        AppSpacing.md, AppSpacing.sm, AppSpacing.sm, AppSpacing.sm,
+        AppSpacing.md,
+        AppSpacing.sm,
+        AppSpacing.sm,
+        AppSpacing.sm,
       ),
       child: Row(
         children: [
@@ -218,18 +223,14 @@ class _ToolRowState extends State<_ToolRow> {
             ),
           ),
           if (widget.showFilter)
-            IconButton(
-              tooltip: widget.filterChangedOnly ? '显示全部文件' : '仅显示变更文件',
+            _FilterPill(
+              label: '仅看变更',
+              selected: widget.filterChangedOnly,
               onPressed: widget.onToggleFilter,
-              icon: Icon(
-                widget.filterChangedOnly
-                    ? Icons.difference_rounded
-                    : Icons.apps_rounded,
-                size: 20,
-              ),
             ),
-          IconButton(
+          _toggle(
             tooltip: widget.showIgnored ? '隐藏被忽略项' : '显示被忽略项 (build 等)',
+            active: widget.showIgnored,
             onPressed: widget.onToggleShowIgnored,
             icon: Icon(
               widget.showIgnored
@@ -241,9 +242,83 @@ class _ToolRowState extends State<_ToolRow> {
           IconButton(
             tooltip: '刷新',
             onPressed: widget.onRefresh,
+            style: IconButton.styleFrom(
+              foregroundColor: Theme.of(context).colorScheme.onSurfaceVariant,
+            ),
             icon: const Icon(Icons.refresh_rounded, size: 20),
           ),
         ],
+      ),
+    );
+  }
+
+  /// 开关型按钮: 开启时图标染主题色并垫一层浅底 — 筛选 / 显示忽略项是否
+  /// 生效一眼可辨 (原来开与关的图标底色相同, 看不出当前状态)。
+  Widget _toggle({
+    required String tooltip,
+    required bool active,
+    required VoidCallback onPressed,
+    required Widget icon,
+  }) {
+    final theme = Theme.of(context);
+    return IconButton(
+      tooltip: tooltip,
+      onPressed: onPressed,
+      style: IconButton.styleFrom(
+        backgroundColor: active
+            ? theme.colorScheme.primaryContainer
+            : Colors.transparent,
+        foregroundColor: active
+            ? theme.colorScheme.primary
+            : theme.colorScheme.onSurfaceVariant,
+      ),
+      icon: icon,
+    );
+  }
+}
+
+/// 「仅看变更」文字开关: 用文字而不是图标, 一眼知道它筛的是什么。
+/// 开启 = 主题色文字 + 浅底; 关闭 = 次要文字色。
+class _FilterPill extends StatelessWidget {
+  final String label;
+  final bool selected;
+  final VoidCallback onPressed;
+
+  const _FilterPill({
+    required this.label,
+    required this.selected,
+    required this.onPressed,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final radius = BorderRadius.circular(AppRadius.sm);
+    return Semantics(
+      toggled: selected,
+      child: InkWell(
+        onTap: onPressed,
+        borderRadius: radius,
+        child: Container(
+          padding: const EdgeInsets.symmetric(
+            horizontal: AppSpacing.md,
+            vertical: AppSpacing.sm,
+          ),
+          decoration: BoxDecoration(
+            color: selected
+                ? theme.colorScheme.primaryContainer
+                : panelSurface(context),
+            borderRadius: radius,
+          ),
+          child: Text(
+            label,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: selected
+                  ? theme.colorScheme.primary
+                  : theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ),
       ),
     );
   }

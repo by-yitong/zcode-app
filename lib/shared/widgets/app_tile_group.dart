@@ -20,13 +20,11 @@ class AppTileGroup extends StatelessWidget {
     final theme = Theme.of(context);
     return Container(
       decoration: BoxDecoration(
+        // 不画描边: 分组只靠半透明底与背景区分 (与设备页、登录页一致)
         color: theme.colorScheme.surface,
         borderRadius: BorderRadius.circular(
           plain ? AppRadius.xl : AppRadius.md,
         ),
-        border: plain
-            ? null
-            : Border.all(color: theme.colorScheme.outlineVariant),
       ),
       clipBehavior: Clip.antiAlias,
       child: Column(

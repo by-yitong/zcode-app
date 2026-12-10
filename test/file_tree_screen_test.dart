@@ -100,7 +100,7 @@ void main() {
     expect(find.text('lib'), findsOneWidget);
     expect(find.text('README.md'), findsOneWidget);
 
-    await tester.tap(find.byTooltip('仅显示变更文件'));
+    await tester.tap(find.text('仅看变更'));
     await tester.pumpAndSettle();
     expect(find.text('README.md'), findsNothing);
     expect(find.text('lib'), findsOneWidget); // lib 目录按前缀命中保留
@@ -185,8 +185,7 @@ void main() {
       FakeFileApi({'/ws': rootEntries}),
       FakeGitApi(isRepo: false),
     );
-    expect(find.byTooltip('仅显示变更文件'), findsNothing);
-    expect(find.byTooltip('显示全部文件'), findsNothing);
+    expect(find.text('仅看变更'), findsNothing);
     expect(find.text('README.md'), findsOneWidget); // 无过滤 = 全部可见
   });
 

@@ -303,7 +303,7 @@ class MentionOverlay extends ConsumerWidget {
         .map(
           (c) => MentionItem(
             icon: Icons.chevron_right,
-            color: const Color(0xFF60A5FA),
+            color: AppColors.accentHover,
             label: c.name,
             subtitle: c.desc,
             insertText: c.name,
@@ -493,8 +493,8 @@ class UsagePill extends StatelessWidget {
   }
 
   Color _pctColor(double pct, BuildContext context) {
-    if (pct >= 90) return const Color(0xFFEF4444);
-    if (pct >= 70) return const Color(0xFFF59E0B);
+    if (pct >= 90) return AppColors.danger;
+    if (pct >= 70) return AppColors.warning;
     return Theme.of(context).colorScheme.onSurfaceVariant;
   }
 

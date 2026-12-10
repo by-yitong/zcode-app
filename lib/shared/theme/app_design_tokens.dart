@@ -42,6 +42,15 @@ class AppSheet {
   static const double minHeightFactor = 0.5;
 }
 
+/// 不可用项的整体透明度 (离线设备等「仍需读得清的禁用态」)
+///
+/// 比 Material 的 disabledColor (38%) 亮一档: 禁用行里的名称与原因仍要能读
+/// (对齐 web 设备页离线行的 55%)。
+class AppOpacity {
+  AppOpacity._();
+  static const double disabled = 0.55;
+}
+
 /// ZCode 品牌色板
 ///
 /// 不用 Material 默认 fromSeed 的 muddy 色, 手调一套精确的深色优先配色。
@@ -200,4 +209,17 @@ class AppEase {
   static const Curve inOut = Curves.easeInOutCubic; // 状态切换
   static const Curve in_ = Curves.easeInCubic; // 元素退场
   static const Curve linear = Curves.linear; // 匀速 (用户指定的抽屉手感)
+}
+
+/// 铺在页面背景上的面板底色 (聊天输入区、加载占位条、页内开关胶囊等)。
+///
+/// 深色主题用高一级表面 (半透明白 6%), 在近黑的页面底上看得出层次。
+/// 浅色主题的页面底是浅灰 (#F2F2F7), 而 `surfaceContainerHigh` (#F1F5F9) 与它
+/// 几乎同色, 只适合铺在白色卡片内部 — 直接铺在页面上会融进背景, 所以改用白色
+/// 面板 (与浅色下的卡片一致)。
+Color panelSurface(BuildContext context) {
+  final theme = Theme.of(context);
+  return theme.brightness == Brightness.dark
+      ? theme.colorScheme.surfaceContainerHigh
+      : theme.colorScheme.surface;
 }

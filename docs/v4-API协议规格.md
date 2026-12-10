@@ -23,6 +23,61 @@ app 已双模适配 (`RelayAuthMode.legacyHash | accountJwt`), 设计契约见 `
 
 zcode_type 消息层 (bootstrap/bridge/rpc-frame) 与旧链路相同。REST 响应统一 `{code,msg,data}` 包装, code≠0 即失败。
 
+**② `online` 字段 = 设备是否可选** (2026-12-02, 3.16.2 web bundle `index-*.js` 设备页实证):
+
+- zod 契约 `{device_sid, device_mid?, online: boolean(必填), created_at, meta}`。
+- web 设备页只把 `online:true` 的行当作可连接项 (`onlineConnections`), 按「在线 / 离线」两段展示
+  (在线在前, 标题带数量), 离线行调暗、禁用、不可点; 回填上次设备也仅在它在线时生效。
+- web 设备页在页面重新可见 / 网络恢复时重拉设备列表 (`subscribeVisible` → `refreshDevices`)。
+- 列表按电脑合并: web 把同一 `device_mid` 的行归为一个条目 (`onlineConnections` = 其中在线的行)。
+  同一台电脑每升级一次 ZCode 就多一条登记 (2026-12-02 真机: fedora 有 v4.1.2 在线、v3.17.2 离线两条,
+  MID 相同), 不合并会显示成同名的多台。
+- app 设备选择页同此规则: `DevicePickerScreen.groupDevices` 按 `device_mid` 合并, 条目在线 = 任一登记在线;
+  可连的只有在线登记 (多个在线时先选连接); 离线条目调暗、不可选; 支持下拉刷新, App 回到前台时静默重拉。
+
+**③ bootstrap 与「只开着草稿对话」的桌面端** (2026-12-02 真机日志, 桌面端 4.1.2, debug 构建):
+
+- bootstrap-response 的 `result` (4.1.2 实测):
+  `{desktopAppVersion, mobileTaskViewEpoch, windowControlSessionId, workspaces:[{kind, label, workspacePath, workspacePurpose}]}`
+  — 工作区条目**不带** `workspaceIdentity` (本地工作区 identity == 路径)。
+- `workspaces` 是桌面端当前开着的窗口。只开着一个草稿对话时, 里面只有一条
+  `workspacePurpose:"conversation"` 的工作区 (`~/.zcode/workspace/draft-…`), **没有** project 工作区。
+- 全局项目树 `window-project.readTree` 是 RPC, 必须先有桥; 桥挂在某个活跃工作区上, 但读的是全局树
+  (实测: 在草稿工作区上开桥 → `bridge-ready` 181ms → RPC ready → readTree 返回
+  `projects / deletedTasks / tasks / projectOrder`)。
+- 网页端 (`/remote/v4/latest`) 同样依赖 bootstrap 选开桥的工作区: 一个工作区都没有时报 `workspace-closed`
+  (「当前工作区已关闭 / 在桌面端重新打开目标工作区」); 只开草稿时在草稿工作区上开桥 (`startDraft`)。
+- app: 以前项目列表为空就不开桥 → 读不到项目树 → 卡在「暂无可用工作区」。现在没有项目工作区时借草稿
+  工作区开桥 (`Workspace.bridgeHostOf`), 读到项目树后再定入口; 一个项目都没有就进入该草稿对话。
+- 配对成功后 host 会连推两条 `mobile-task-view-request` (`{epoch, zcode_type}`); 网页端同样不处理, 可忽略。
+
+**④ sessions-index 订阅与 agent runtime** (2026-12-02 真机日志, 桌面端 4.1.2):
+
+- `zcode-agent.subscribeSessionsIndexV4` 的 `runtimePolicy` 用 `existing-only` (app 与网页端一致): 只在该工作区的
+  agent runtime **已在运行**时订阅, 不为了订阅列表去拉起 runtime。
+- 工作区还没打开过对话时 runtime 没运行, host 回 `ERROR: ZCode Agent runtime is not running.` — 这是预期响应,
+  不是故障。打开对话 (`subscribeConversationV4`) 时 host 才拉起 runtime (ack 里
+  `cliProcessState: "spawned"`), 之后同一工作区的 sessions-index 就能订上。
+- 网页端把它当可恢复状态: 监听 `onAgentRuntimeRestarted` 后重新订阅。
+- app: `RelayClient.onConversationSubscribed` (会话订阅成功时发出) 触发 `sessionsIndexSyncProvider` 补订;
+  runtime 未运行时不再当成订阅失败告警。实测: 切到 GoStudio → 「runtime 未运行, 打开对话后再订阅」→
+  打开一个对话 → 「已订阅: GoStudio, 快照 42 会话」。
+- `window-project` channel 在桌面端 4.1.2 上不可用: `window-project.readTree` 不立即报错, 而是 host 等满自己的
+  channel 超时后回 `Channel name 'window-project' timed out after 1000ms`; `project.readTree` 可用, 返回相同的项目树。
+  app 用 `ReadTreeChannel` 记住可用的 channel (首次回退后直接走 `project`), 不再每次开桥都白等这 1 秒
+  (实测: 冷启动首次 readTree 仍回退一次, 之后开桥直接 `project.readTree`)。
+
+**网页端登录页** (2026-12-02 实测 `zcode.z.ai/remote/v4/latest`, 未登录状态下打开带 `sid/mid` 的链接):
+
+- 登录卡: 品牌标 + `ZCode` + 标题「登录后继续使用 Web 远程控制」, 说明「请选择与电脑端相同的
+  登录平台，并使用同一账号。」, 区域切换「中国 | 全球」(默认中国), 以及单个按钮
+  「通过浏览器授权登录」(跳系统浏览器授权; app 内仍是 WebView)。
+- 区域即登录平台: 中国 = bigmodel (bigmodel.cn), 全球 = zai (chat.z.ai)。
+- 不带参数打开 `/remote/v4` 只会显示「手机连接已失效」— relay 参数由桌面端二维码链接给出。
+- app 登录页 (`LoginScreen`) 沿用同样的内容与顺序 (品牌标 + 产品名 / 标题、说明、区域切换、主按钮),
+  但不套卡片 (按用户要求直接排在页面背景上); 选好区域后跳 `/account-login?provider=zai|bigmodel`
+  直接开始授权, 不再经过登录平台选择页。
+
 ---
 
 ## ★ v3 → v4 核心变化

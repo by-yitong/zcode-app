@@ -25,7 +25,7 @@ Future<void> confirmDiscard(
       title: const Text('丢弃更改'),
       content: Text(
         '将丢弃 ${change.workspaceRelativePath} 的'
-        '${staged ? '已暂存' : '未暂存'}更改, 此操作不可恢复。',
+        '${staged ? '已暂存' : '未暂存'}更改，此操作不可恢复。',
       ),
       actions: [
         TextButton(

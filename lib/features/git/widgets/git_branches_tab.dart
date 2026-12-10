@@ -307,7 +307,7 @@ class _DetachedBanner extends StatelessWidget {
           const SizedBox(width: AppSpacing.sm),
           Expanded(
             child: Text(
-              'HEAD 处于分离状态 (detached), 点击下方分支即可切换',
+              'HEAD 处于分离状态 (detached)，点击下方分支即可切换',
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: Theme.of(context).textTheme.bodySmall?.copyWith(

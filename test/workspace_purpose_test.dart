@@ -90,4 +90,53 @@ void main() {
       expect(tasks.last.copyWith(title: '新标题').hostId, 'host-uuid-1');
     });
   });
+
+  group('开桥用的活跃工作区 (桌面端只开着草稿对话的场景)', () {
+    // 2026-12-02 真机日志: 桌面端 4.1.2 只开着一个草稿对话时, bootstrap 的
+    // workspaces 里只有这一个 conversation 工作区 (没有 project 工作区)
+    // wire 上这些字段在 bootstrap-response 的 result 里
+    Map<String, dynamic> bootstrapWith(List<Map<String, dynamic>> ws) => {
+      'result': {'desktopAppVersion': '4.1.2', 'workspaces': ws},
+    };
+    const draft = {
+      'kind': 'local',
+      'label': 'draft-e9b6faa9',
+      'workspacePath': '/home/u/.zcode/workspace/draft-e9b6faa9',
+      'workspacePurpose': 'conversation',
+    };
+    const project = {
+      'kind': 'local',
+      'label': 'proj-a',
+      'workspacePath': '/home/u/proj-a',
+      'workspacePurpose': 'project',
+    };
+
+    test('项目列表为空, 但活跃工作区里留着那个草稿对话工作区', () {
+      final resp = bootstrapWith([draft]);
+
+      expect(Workspace.parseList(resp), isEmpty);
+      final active = Workspace.parseActiveList(resp);
+      expect(active, hasLength(1));
+      expect(active.single.isConversation, isTrue);
+      expect(active.single.workspaceIdentity, draft['workspacePath']);
+    });
+
+    test('bridgeHost: 没有项目工作区时用草稿对话工作区开桥', () {
+      final host = Workspace.bridgeHostOf(
+        Workspace.parseActiveList(bootstrapWith([draft])),
+      );
+      expect(host?.workspacePath, draft['workspacePath']);
+    });
+
+    test('bridgeHost: 有项目工作区时优先项目 (草稿排前也不例外)', () {
+      final host = Workspace.bridgeHostOf(
+        Workspace.parseActiveList(bootstrapWith([draft, project])),
+      );
+      expect(host?.workspacePath, project['workspacePath']);
+    });
+
+    test('bridgeHost: 没有任何活跃工作区 → null', () {
+      expect(Workspace.bridgeHostOf(const []), isNull);
+    });
+  });
 }

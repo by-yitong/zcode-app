@@ -273,7 +273,7 @@ class _SubagentEditorPageState extends ConsumerState<SubagentEditorPage> {
     if (name.length < 3 ||
         name.length > 50 ||
         !RegExp(r'^[a-zA-Z0-9-]+$').hasMatch(name)) {
-      _err('名称无效', '名称需 3-50 个字符, 仅字母/数字/连字符');
+      _err('名称无效', '名称需 3-50 个字符，仅字母/数字/连字符');
       return;
     }
     if (_desc.text.trim().isEmpty) {
@@ -371,7 +371,7 @@ class _SubagentEditorPageState extends ConsumerState<SubagentEditorPage> {
             CapsField(
               controller: _name,
               label: '名称',
-              hint: 'my-agent (3-50 字符, 字母/数字/连字符)',
+              hint: 'my-agent (3-50 字符，字母/数字/连字符)',
             ),
             const SizedBox(height: AppSpacing.md),
             CapsField(

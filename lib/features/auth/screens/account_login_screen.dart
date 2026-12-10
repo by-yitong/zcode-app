@@ -31,8 +31,21 @@ class OAuthCallback {
 /// WebView 加载 chat.z.ai OAuth 授权页, 拦截 zcode.z.ai/remote/v4 回调
 /// 提取授权码 (不加载回调页), 校验 state nonce 后换票存账号, 跳设备选择页。
 /// OAuth 在第三方域, 页面全屏简化不套卡片。
+///
+/// [initialProvider] 由登录页的「中国 / 全球」传入: 已选定登录平台时跳过
+/// 选择页, 进页即开始授权; 为 null 时仍显示登录平台选择。
 class AccountLoginScreen extends ConsumerStatefulWidget {
-  const AccountLoginScreen({super.key});
+  final OAuthProvider? initialProvider;
+
+  const AccountLoginScreen({super.key, this.initialProvider});
+
+  /// 路由参数 → 登录平台 (wire 名 zai / bigmodel); 缺席或不认识返回 null
+  static OAuthProvider? providerFromName(String? name) {
+    for (final p in OAuthProvider.values) {
+      if (p.name == name) return p;
+    }
+    return null;
+  }
 
   @override
   ConsumerState<AccountLoginScreen> createState() =>
@@ -125,6 +138,18 @@ class _AccountLoginScreenState extends ConsumerState<AccountLoginScreen> {
   String? _error;
   Timer? _loadTimer;
   Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    final initial = widget.initialProvider;
+    if (initial != null) {
+      // 进页即开始授权 (首帧后: _choose 要 setState)
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) _choose(initial);
+      });
+    }
+  }
 
   @override
   void dispose() {
@@ -242,7 +267,7 @@ class _AccountLoginScreenState extends ConsumerState<AccountLoginScreen> {
     _loadTimer?.cancel();
     _loadTimer = Timer(_loadTimeout, () {
       if (mounted && _phase == _LoginPhase.loading) {
-        _fail('授权页加载超时, 请检查网络后重试');
+        _fail('授权页加载超时，请检查网络后重试');
       }
     });
   }
@@ -257,7 +282,7 @@ class _AccountLoginScreenState extends ConsumerState<AccountLoginScreen> {
     if (_phase == _LoginPhase.exchanging) return;
     if (!AccountLoginScreen.verifyState(state, _nonce)) {
       appLog.w('[AccountLogin] state nonce 不一致, 拒绝换票');
-      _fail('登录状态校验失败, 请重试');
+      _fail('登录状态校验失败，请重试');
       return;
     }
     setState(() => _phase = _LoginPhase.exchanging);

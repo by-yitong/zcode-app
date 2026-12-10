@@ -4,11 +4,22 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:zcode_app/core/relay/git_api.dart';
 import 'package:zcode_app/providers/git_provider.dart';
 
+/// git 通道的 RPC 参数是数组包裹的位置参数 (`[{...}]`), 取出里面的对象。
+/// (早期版本直接传对象, 测试桩当时按 Map 解; 改成数组包裹后这些桩一直没跟上。)
+Map<String, dynamic> gitArgsOf(dynamic args) {
+  final inner = args is List ? (args.isEmpty ? const {} : args.first) : args;
+  return Map<String, dynamic>.from(inner as Map);
+}
+
 GitApi fakeApi(Map<String, dynamic> Function(String method) respond) =>
     GitApi((channel, method, args) async => respond(method));
 
-Map<String, dynamic> okSummary() =>
-    {'branchName': 'main', 'headRefType': 'branch', 'ahead': 0, 'behind': 0};
+Map<String, dynamic> okSummary() => {
+  'branchName': 'main',
+  'headRefType': 'branch',
+  'ahead': 0,
+  'behind': 0,
+};
 
 void main() {
   const gitRef = GitRef(workspacePath: '/ws');
@@ -19,11 +30,15 @@ void main() {
   test('gitAvailabilityProvider: git 仓库 → true', () async {
     final c = ProviderContainer(
       overrides: [
-        gitApiProvider.overrideWith((ref) => fakeApi((m) => {
+        gitApiProvider.overrideWith(
+          (ref) => fakeApi(
+            (m) => {
               ...okSummary(),
               'isGitAvailable': true,
               'isRepository': true,
-            })),
+            },
+          ),
+        ),
       ],
     );
     addTearDown(c.dispose);
@@ -33,12 +48,16 @@ void main() {
   test('gitAvailabilityProvider: 非 git 仓库 → false (隐藏入口)', () async {
     final c = ProviderContainer(
       overrides: [
-        gitApiProvider.overrideWith((ref) => fakeApi((m) => {
+        gitApiProvider.overrideWith(
+          (ref) => fakeApi(
+            (m) => {
               'branchName': null,
               'headRefType': null,
               'isGitAvailable': true,
               'isRepository': false,
-            })),
+            },
+          ),
+        ),
       ],
     );
     addTearDown(c.dispose);
@@ -48,12 +67,16 @@ void main() {
   test('gitAvailabilityProvider: git 不可用 → false', () async {
     final c = ProviderContainer(
       overrides: [
-        gitApiProvider.overrideWith((ref) => fakeApi((m) => {
+        gitApiProvider.overrideWith(
+          (ref) => fakeApi(
+            (m) => {
               'branchName': null,
               'headRefType': null,
               'isGitAvailable': false,
               'isRepository': false,
-            })),
+            },
+          ),
+        ),
       ],
     );
     addTearDown(c.dispose);
@@ -61,8 +84,7 @@ void main() {
   });
 
   test('初始 refresh: ready + summary 解析', () async {
-    final c = make((m) =>
-        m == 'getChanges' ? {'changes': []} : okSummary());
+    final c = make((m) => m == 'getChanges' ? {'changes': []} : okSummary());
     await pumpEventQueue();
     expect(c.state.phase, GitPhase.ready);
     expect(c.state.summary!.branchName, 'main');
@@ -85,11 +107,16 @@ void main() {
         return {
           'changes': [
             {
-              'path': 'a.dart', 'repoRelativePath': 'a.dart',
-              'workspaceRelativePath': 'a.dart', 'kind': 'modified',
+              'path': 'a.dart',
+              'repoRelativePath': 'a.dart',
+              'workspaceRelativePath': 'a.dart',
+              'kind': 'modified',
               'section': staged ? 'staged' : 'unstaged',
-              'added': 1, 'removed': 0,
-              'isStaged': staged, 'isUntracked': false, 'isConflicted': false,
+              'added': 1,
+              'removed': 0,
+              'isStaged': staged,
+              'isUntracked': false,
+              'isConflicted': false,
             },
           ],
         };
@@ -160,17 +187,17 @@ void main() {
     var committed = false;
     var pushed = false;
     Map<String, dynamic> change(String path) => {
-          'path': path,
-          'repoRelativePath': path,
-          'workspaceRelativePath': path,
-          'kind': 'modified',
-          'section': 'unstaged',
-          'added': 1,
-          'removed': 0,
-          'isStaged': false,
-          'isUntracked': false,
-          'isConflicted': false,
-        };
+      'path': path,
+      'repoRelativePath': path,
+      'workspaceRelativePath': path,
+      'kind': 'modified',
+      'section': 'unstaged',
+      'added': 1,
+      'removed': 0,
+      'isStaged': false,
+      'isUntracked': false,
+      'isConflicted': false,
+    };
     final c = make((m) {
       if (m == 'commit') {
         committed = true;
@@ -182,7 +209,9 @@ void main() {
       }
       if (m == 'getChanges') {
         // commit 后 refresh → 变更已清空 (提交成功语义)。
-        return {'changes': committed ? [] : [change('a.dart')]};
+        return {
+          'changes': committed ? [] : [change('a.dart')],
+        };
       }
       return okSummary();
     });
@@ -210,10 +239,16 @@ void main() {
         return {
           'changes': [
             {
-              'path': 'a.dart', 'repoRelativePath': 'a.dart',
-              'workspaceRelativePath': 'a.dart', 'kind': 'modified',
-              'section': 'unstaged', 'added': 1, 'removed': 0,
-              'isStaged': false, 'isUntracked': false, 'isConflicted': false,
+              'path': 'a.dart',
+              'repoRelativePath': 'a.dart',
+              'workspaceRelativePath': 'a.dart',
+              'kind': 'modified',
+              'section': 'unstaged',
+              'added': 1,
+              'removed': 0,
+              'isStaged': false,
+              'isUntracked': false,
+              'isConflicted': false,
             },
           ],
         };
@@ -238,7 +273,7 @@ void main() {
       gitRef,
       GitApi((channel, method, args) async {
         if (method == 'generateCommitMessage') {
-          argsSeen.add(Map<String, dynamic>.from(args as Map));
+          argsSeen.add(gitArgsOf(args));
           return {'message': 'feat: ai'};
         }
         return okSummary();

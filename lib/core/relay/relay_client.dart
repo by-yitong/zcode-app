@@ -166,6 +166,18 @@ class RelayClient {
   /// 全局模型列表等账号级数据据此刷新 (重连/切工作区会自动重载)。
   Stream<bool> get onRpcReadyChange => _rpcReadyController.stream;
 
+  /// 某个工作区的会话事件流订阅成功 — 即该工作区的 agent runtime 已在运行。
+  /// 发出的是 workspaceIdentity (没有 identity 时为 workspacePath)。
+  ///
+  /// sessions-index 订阅是 existing-only 的: 工作区还没打开过对话时 runtime
+  /// 没起来, 订阅会被拒 (「ZCode Agent runtime is not running」); 打开对话后
+  /// runtime 启动, 据此补订 (网页端监听 onAgentRuntimeRestarted 做同样的事)。
+  Stream<String> get onConversationSubscribed =>
+      _conversationSubscribedController.stream;
+  final _conversationSubscribedController =
+      StreamController<String>.broadcast();
+
+
   /// 等 RPC ready (同步检查 + stream 等待), 带超时。
   Future<void> waitRpcReady(Duration timeout) async {
     if (_rpcReady) return;
@@ -607,7 +619,7 @@ class RelayClient {
       }
       return;
     }
-    _log('debug', '→ DATA [$zt] payload=${_trunc(payload)}');
+    _log('debug', '← DATA [$zt] payload=${_trunc(payload)}');
   }
 
   int _degradedCount = 0;
@@ -1084,7 +1096,8 @@ class RelayClient {
   /// 全量, 每条带 workspacePath/hostId/projectId/pinned/archived)。
   /// 变更通知走 zcode-task.onDynamicWorkspaceEvent(workspace_task_list_changed)。
   ///
-  /// bridge 打开后 window-project 才存在; 旧桌面端回退 'project' channel。
+  /// bridge 打开后 window-project 才存在; host 不认这个 channel 时回退
+  /// 'project' channel, 并记住结果 — 见 [ReadTreeChannel]。
   Future<Map<String, dynamic>> projectReadTree({
     bool includeDeleted = true,
     bool includeDeletedTasks = true,
@@ -1095,20 +1108,33 @@ class RelayClient {
         'includeDeletedTasks': includeDeletedTasks,
       },
     ];
+    final first = _readTreeChannel.first;
     try {
-      final resp = await _rpcCall(
-        'window-project',
-        'readTree',
-        args,
-        timeout: const Duration(seconds: 10),
-      );
-      if (resp.body is Map) return Map<String, dynamic>.from(resp.body as Map);
-      return {'raw': resp.body};
+      final resp = await _readTreeOn(first, args);
+      _readTreeChannel.markWorking(first);
+      return resp;
     } on RpcException {
-      final resp = await _rpcCall('project', 'readTree', args);
-      if (resp.body is Map) return Map<String, dynamic>.from(resp.body as Map);
-      return {'raw': resp.body};
+      final second = _readTreeChannel.second;
+      final resp = await _readTreeOn(second, args);
+      _readTreeChannel.markWorking(second);
+      return resp;
     }
+  }
+
+  final _readTreeChannel = ReadTreeChannel();
+
+  Future<Map<String, dynamic>> _readTreeOn(
+    String channel,
+    List<Map<String, bool>> args,
+  ) async {
+    final resp = await _rpcCall(
+      channel,
+      'readTree',
+      args,
+      timeout: const Duration(seconds: 10),
+    );
+    if (resp.body is Map) return Map<String, dynamic>.from(resp.body as Map);
+    return {'raw': resp.body};
   }
 
   // ================================================================
@@ -1797,6 +1823,9 @@ class RelayClient {
           '';
       _log('info', 'V4 subscribe: subscriptionId=$subscriptionId');
       _log('debug', 'V4 subscribe: subData=${_trunc(subData, 300)}');
+      if (!_conversationSubscribedController.isClosed) {
+        _conversationSubscribedController.add(workspaceIdentity ?? workspacePath);
+      }
       return controller.stream;
     } catch (e) {
       _v4FrameSubs.remove(id);
@@ -3060,8 +3089,32 @@ class RelayClient {
     _sessionEventController.close();
     _errorController.close();
     _rpcReadyController.close();
+    _conversationSubscribedController.close();
     _workspaceListController.close();
   }
+}
+
+/// readTree 走哪个 RPC channel 的记忆 (供 [RelayClient.projectReadTree] 用)。
+///
+/// 先试 `window-project` (3.16 网页侧栏同源); host 上没有这个 channel 时不会
+/// 立刻报错, 而是等自己的 channel 超时 (2026-12-02 真机实测 1000ms:
+/// `Channel name 'window-project' timed out after 1000ms`) 才回错误帧。每次开桥
+/// 都白等这 1 秒不划算 — 哪个 channel 通就记住, 之后直接走它; 记住的那个
+/// 失效时 (如换了桌面端版本) 回退到另一个并改记新的。
+class ReadTreeChannel {
+  static const windowProject = 'window-project';
+  static const project = 'project';
+
+  String? _working;
+
+  /// 本次先试的 channel
+  String get first => _working ?? windowProject;
+
+  /// 先试的失败后换用的 channel
+  String get second => first == windowProject ? project : windowProject;
+
+  /// 记下 [channel] 可用
+  void markWorking(String channel) => _working = channel;
 }
 
 /// RPC 调用异常

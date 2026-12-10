@@ -101,11 +101,19 @@ AppColors.dangerContainer   // ~12% alpha 填充, 已预调
 
 ## 组件约定
 
-- **半透明分组卡(tile-group)** —— iOS 设置组式样:多元素放一张 `surface` 卡里,元素间 `borderSubtle` 细分割,不逐个独立卡。见 `AppTileGroup`。
+- **半透明分组卡(tile-group)** —— iOS 设置组式样:多元素放一张 `surface` 卡里,元素间 `borderSubtle` 细分割,不逐个独立卡。**不画外描边**,分组只靠半透明底与背景区分。见 `AppTileGroup`。
 - **分区标题(section header)** —— mono、`caption` 字号、大写、字间距 0.06em,色 `inkMuted`。见 `AppSectionHeader`。
 - **空/错态** —— 图标在圆角方块里 + 标题 + 副标题 + 可选行动按钮,居中。见 `AppEmptyState`。不要每个屏自己拼。
 - **悬浮元素** —— 用真毛玻璃(`BackdropFilter` + blur),见 `GlassAppBar`。不要用半透明 `Container` 假装。
 - **代码块** —— 走 `CodeHighlightView`,GitHub 配色,语言自动别名。
+
+### 补充约定(2026-12-02,项目负责人直接提出)
+
+- **不用带边框的卡片。** 内容直接排在页面背景上,靠留白和分区标题分隔;列表行、设备条目只用淡淡的底色(`surface`),不描边。
+- **状态要写出来。** 不能只靠颜色或图标:行内带明确的文字(「在线」/「离线」),开关要能看出开没开(高亮的胶囊或「仅看变更」这样的文字开关)。
+- **参照官方网页端时,取它的信息结构**(有什么、先后顺序),容器形式按本规范来。
+- **中文文案用全角标点**(「，」而不是「, 」)。
+- **置灰的行**用 `AppOpacity.disabled`;浅色主题同样要成立,界面里不写深色专用的颜色(带透明度的白色、`AppColors.dark*`),用 `Theme.of(context).colorScheme` 或按 `ThemeData.brightness` 分支。
 
 ---
 

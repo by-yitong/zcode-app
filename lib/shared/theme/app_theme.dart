@@ -110,7 +110,10 @@ class AppTheme {
       // ── 输入框: 填充式, 圆角 ──
       inputDecorationTheme: InputDecorationTheme(
         filled: true,
-        fillColor: surfaceHigh,
+        // 浅色: surfaceHigh (#F1F5F9) 与页面底 (#F2F2F7) 几乎同色, 输入框会
+        // 融进背景 — 改用色板里的石板灰 (#E2E8F0), 铺在页面底和白色卡片里
+        // 都看得出来; 深色沿用高一级表面
+        fillColor: isDark ? surfaceHigh : AppColors.lightBorder,
         border: OutlineInputBorder(
           borderRadius: BorderRadius.circular(AppRadius.md),
           borderSide: BorderSide.none,

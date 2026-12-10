@@ -352,7 +352,7 @@ class ScrollToBottomButton extends StatelessWidget {
                     color: theme.colorScheme.primary,
                     shape: BoxShape.circle,
                     border: Border.all(
-                      color: theme.colorScheme.surfaceContainerHigh,
+                      color: panelSurface(context),
                       width: 1.5,
                     ),
                   ),

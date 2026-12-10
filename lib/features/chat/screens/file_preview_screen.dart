@@ -125,7 +125,7 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
     _truncatedByServer = false;
     final client = ref.read(relayClientProvider);
     if (client == null) {
-      throw Exception('未连接桌面端, 无法读取文件');
+      throw Exception('未连接桌面端，无法读取文件');
     }
     final resp = await client.rpcCall('file', 'readTextFile', [
       {'path': _target.path, 'offset': 0, 'length': _maxBytes},
@@ -233,7 +233,7 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
               vertical: AppSpacing.sm,
             ),
             child: const Text(
-              '文件过大, 仅显示前 256KB',
+              '文件过大，仅显示前 256KB',
               style: TextStyle(
                 fontSize: AppTextSizes.caption,
                 color: AppColors.warning,

@@ -10,34 +10,41 @@ import 'package:zcode_app/core/relay/git_api.dart';
 import 'package:zcode_app/features/git/widgets/commit_sheet.dart';
 import 'package:zcode_app/providers/git_provider.dart';
 
-Map<String, dynamic> _okSummary() =>
-    {'branchName': 'main', 'headRefType': 'branch', 'ahead': 0, 'behind': 0};
+/// git 通道的 RPC 参数是数组包裹的位置参数 (`[{...}]`), 取出里面的对象。
+/// (早期版本直接传对象, 测试桩当时按 Map 解; 改成数组包裹后这些桩一直没跟上。)
+Map<String, dynamic> gitArgsOf(dynamic args) {
+  final inner = args is List ? (args.isEmpty ? const {} : args.first) : args;
+  return Map<String, dynamic>.from(inner as Map);
+}
+
+Map<String, dynamic> _okSummary() => {
+  'branchName': 'main',
+  'headRefType': 'branch',
+  'ahead': 0,
+  'behind': 0,
+};
 
 Map<String, dynamic> _changeJson(
   String path, {
   bool isStaged = false,
   String section = 'unstaged',
-}) =>
-    {
-      'path': path,
-      'repoRelativePath': path,
-      'workspaceRelativePath': path,
-      'kind': 'modified',
-      'section': section,
-      'added': 1,
-      'removed': 0,
-      'isStaged': isStaged,
-      'isUntracked': false,
-      'isConflicted': false,
-    };
+}) => {
+  'path': path,
+  'repoRelativePath': path,
+  'workspaceRelativePath': path,
+  'kind': 'modified',
+  'section': section,
+  'added': 1,
+  'removed': 0,
+  'isStaged': isStaged,
+  'isUntracked': false,
+  'isConflicted': false,
+};
 
 /// 假 api: 记录每次 RPC args 到 [calls]; 变更 = a.dart(未暂存) + b.dart(已暂存)。
-GitApi _fakeApi(Map<String, Map<String, dynamic>> calls) => GitApi((
-      channel,
-      method,
-      args,
-    ) async {
-      calls[method] = Map<String, dynamic>.from(args as Map);
+GitApi _fakeApi(Map<String, Map<String, dynamic>> calls) =>
+    GitApi((channel, method, args) async {
+      calls[method] = gitArgsOf(args);
       if (method == 'getRepositorySummary') return _okSummary();
       if (method == 'getChanges') {
         return {
@@ -72,8 +79,11 @@ Future<void> _pumpSheet(
           builder: (context, ref, _) => Scaffold(
             body: Center(
               child: FilledButton(
-                onPressed: () =>
-                    showCommitSheet(context, ref, const GitRef(workspacePath: '/ws')),
+                onPressed: () => showCommitSheet(
+                  context,
+                  ref,
+                  const GitRef(workspacePath: '/ws'),
+                ),
                 child: const Text('OPEN'),
               ),
             ),
@@ -120,8 +130,8 @@ void main() {
 
   testWidgets('message 为空时提交按钮 onPressed == null; 输入后可用', (tester) async {
     await _pumpSheet(tester, {});
-    FilledButton btnOf() => tester.widget<FilledButton>(
-        find.widgetWithText(FilledButton, '提交'));
+    FilledButton btnOf() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交'));
     expect(btnOf().onPressed, isNull);
     await tester.enterText(find.byType(TextField), 'fix: x');
     await tester.pumpAndSettle();
@@ -134,7 +144,7 @@ void main() {
   testWidgets('detached HEAD: 提交弹窗不应提供「提交后推送」入口', (tester) async {
     final calls = <String, Map<String, dynamic>>{};
     final api = GitApi((channel, method, args) async {
-      calls[method] = Map<String, dynamic>.from(args as Map);
+      calls[method] = gitArgsOf(args);
       if (method == 'getRepositorySummary') {
         // detached: headRefType 非 'branch' (与 branchName 不同时为 null)。
         return <String, dynamic>{
@@ -146,7 +156,9 @@ void main() {
         };
       }
       if (method == 'getChanges') {
-        return {'changes': [_changeJson('a.dart')]};
+        return {
+          'changes': [_changeJson('a.dart')],
+        };
       }
       return <String, dynamic>{};
     });
@@ -188,7 +200,9 @@ void main() {
     final api = GitApi((channel, method, args) async {
       if (method == 'getRepositorySummary') return _okSummary();
       if (method == 'getChanges') {
-        return {'changes': [_changeJson('a.dart')]};
+        return {
+          'changes': [_changeJson('a.dart')],
+        };
       }
       if (method == 'commit') throw Exception('nothing to commit');
       return <String, dynamic>{};
@@ -209,7 +223,9 @@ void main() {
     final api = GitApi((channel, method, args) async {
       if (method == 'getRepositorySummary') return _okSummary();
       if (method == 'getChanges') {
-        return {'changes': [_changeJson('a.dart')]};
+        return {
+          'changes': [_changeJson('a.dart')],
+        };
       }
       if (method == 'generateCommitMessage') {
         await gate.future; // 挂起, 保持 'ai' busy 态
@@ -220,8 +236,8 @@ void main() {
     await _pumpSheet(tester, {}, api: api);
     await tester.enterText(find.byType(TextField), 'wip: msg');
     await tester.pumpAndSettle();
-    FilledButton btnOf() => tester
-        .widget<FilledButton>(find.widgetWithText(FilledButton, '提交'));
+    FilledButton btnOf() =>
+        tester.widget<FilledButton>(find.widgetWithText(FilledButton, '提交'));
     expect(btnOf().onPressed, isNotNull);
     await tester.tap(find.byIcon(Icons.auto_awesome));
     await tester.pump(); // 只 pump 一帧: spinner 未停, 不能 pumpAndSettle

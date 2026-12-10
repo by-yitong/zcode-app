@@ -115,8 +115,13 @@ class Workspace {
   /// 注意: 网页侧栏没有对话分区, 排除仅因它不是项目)
   bool get isConversation => purpose == 'conversation';
 
-  /// 从 bootstrap 响应解析工作区列表 (项目区: 过滤 conversation 工作区)
-  static List<Workspace> parseList(Map<String, dynamic> bootstrapResponse) {
+  /// 从 bootstrap 响应解析全部活跃工作区 (含草稿对话工作区)
+  ///
+  /// 活跃工作区 = 桌面端当前开着的窗口 (3.16+ 每个开着的窗口一条, 草稿对话
+  /// 也在其中, `workspacePurpose: "conversation"`)。
+  static List<Workspace> parseActiveList(
+    Map<String, dynamic> bootstrapResponse,
+  ) {
     final result = bootstrapResponse['result'] as Map<String, dynamic>?;
     final workspacesJson = result?['workspaces'] as List<dynamic>? ?? [];
     final all = workspacesJson
@@ -128,6 +133,25 @@ class Workspace {
     // 过滤后为空时保留原列表兜底 (进默认工作区后 readTree 合并会补齐项目)。
     final filtered = all.where((w) => !w.isConversation).toList();
     return filtered.isNotEmpty ? filtered : all;
+  }
+
+  /// 从 bootstrap 响应解析项目列表 (过滤 conversation 工作区)
+  static List<Workspace> parseList(Map<String, dynamic> bootstrapResponse) =>
+      parseActiveList(
+        bootstrapResponse,
+      ).where((w) => !w.isConversation).toList();
+
+  /// 开桥用的活跃工作区: 项目工作区优先; 桌面端只开着草稿对话时用草稿的。
+  ///
+  /// 全局项目树 (readTree) 是 RPC 调用, 必须先有桥; 桥挂在某个活跃工作区上,
+  /// 至于是哪个工作区并不影响读全局树 — 所以没有项目工作区开桥时, 借草稿
+  /// 对话工作区开桥即可读到项目列表 (网页端 startDraft 同样在草稿工作区上开桥)。
+  static Workspace? bridgeHostOf(List<Workspace> active) {
+    if (active.isEmpty) return null;
+    for (final w in active) {
+      if (!w.isConversation && w.canBridge) return w;
+    }
+    return active.firstWhere((w) => w.canBridge, orElse: () => active.first);
   }
 
   /// 解析 readTree 的 projects → 项目列表 (网页侧栏同源, 含历史项目)
@@ -150,8 +174,7 @@ class Workspace {
       final p = Map<String, dynamic>.from(e);
       if (p['deleted'] == true) continue;
       final roots = p['roots'];
-      final path =
-          roots is List && roots.isNotEmpty && roots.first is Map
+      final path = roots is List && roots.isNotEmpty && roots.first is Map
           ? (roots.first as Map)['rootPath'] as String? ?? ''
           : '';
       if (path.isEmpty) continue;

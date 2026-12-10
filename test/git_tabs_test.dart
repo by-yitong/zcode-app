@@ -7,43 +7,47 @@ import 'package:zcode_app/core/relay/git_api.dart';
 import 'package:zcode_app/features/git/screens/git_screen.dart';
 import 'package:zcode_app/providers/git_provider.dart';
 
+/// git 通道的 RPC 参数是数组包裹的位置参数 (`[{...}]`), 取出里面的对象。
+/// (早期版本直接传对象, 测试桩当时按 Map 解; 改成数组包裹后这些桩一直没跟上。)
+Map<String, dynamic> gitArgsOf(dynamic args) {
+  final inner = args is List ? (args.isEmpty ? const {} : args.first) : args;
+  return Map<String, dynamic>.from(inner as Map);
+}
+
 /// 假 api: [calls] 非空时记录方法名; args 原样透传给 [respond]。
 GitApi fakeApi(
   Map<String, dynamic> Function(String method, Map<String, dynamic> args)
   respond, {
   List<String>? calls,
-}) =>
-    GitApi((channel, method, args) async {
-      calls?.add(method);
-      return respond(method, Map<String, dynamic>.from(args as Map));
-    });
+}) => GitApi((channel, method, args) async {
+  calls?.add(method);
+  return respond(method, gitArgsOf(args));
+});
 
 Map<String, dynamic> summaryJson({
   String branch = 'main',
   String refType = 'branch',
   int ahead = 0,
   int behind = 0,
-}) =>
-    {
-      'branchName': branch,
-      'trackingBranchName': null,
-      'headRefType': refType,
-      'ahead': ahead,
-      'behind': behind,
-    };
+}) => {
+  'branchName': branch,
+  'trackingBranchName': null,
+  'headRefType': refType,
+  'ahead': ahead,
+  'behind': behind,
+};
 
 Map<String, dynamic> branchJson(
   String name, {
   bool current = false,
   String? upstream,
-}) =>
-    {
-      'name': name,
-      'isCurrent': current,
-      'upstreamName': upstream,
-      'commitHash': 'abcdef1234567890',
-      'commitTimestampMs': 1700000000000,
-    };
+}) => {
+  'name': name,
+  'isCurrent': current,
+  'upstreamName': upstream,
+  'commitHash': 'abcdef1234567890',
+  'commitTimestampMs': 1700000000000,
+};
 
 Map<String, dynamic> commitJson(
   String hash,
@@ -51,18 +55,16 @@ Map<String, dynamic> commitJson(
   List<String> refs = const [],
   String author = 'alice',
   int? ageMs,
-}) =>
-    {
-      'hash': hash,
-      'parents': [],
-      'refs': refs,
-      'subject': subject,
-      'authorName': author,
-      'authoredAtMs': ageMs ??
-          DateTime.now()
-              .subtract(const Duration(hours: 2))
-              .millisecondsSinceEpoch,
-    };
+}) => {
+  'hash': hash,
+  'parents': [],
+  'refs': refs,
+  'subject': subject,
+  'authorName': author,
+  'authoredAtMs':
+      ageMs ??
+      DateTime.now().subtract(const Duration(hours: 2)).millisecondsSinceEpoch,
+};
 
 Future<void> pumpGitScreen(WidgetTester tester, GitApi api) async {
   await tester.pumpWidget(
@@ -141,10 +143,7 @@ void main() {
         matching: find.byType(Container),
       ),
     );
-    expect(
-      containers.map((c) => c.color),
-      contains(const Color(0xFFF59E0B)),
-    );
+    expect(containers.map((c) => c.color), contains(const Color(0xFFF59E0B)));
     // 无当前行: 不出现「当前」标签与勾标 (服务端 isCurrent 被忽略)。
     expect(find.text('当前'), findsNothing);
     expect(find.byIcon(Icons.check_rounded), findsNothing);
@@ -289,12 +288,12 @@ void main() {
   testWidgets('历史触底 → hasMore 时拉下一页 (skip=50)', (tester) async {
     final skips = <int>[];
     List<Map<String, dynamic>> page(int skip, int n) => [
-          for (var i = 0; i < n; i++)
-            commitJson(
-              (skip + i).toRadixString(16).padLeft(40, 'a'),
-              'commit $skip-$i',
-            ),
-        ];
+      for (var i = 0; i < n; i++)
+        commitJson(
+          (skip + i).toRadixString(16).padLeft(40, 'a'),
+          'commit $skip-$i',
+        ),
+    ];
     await pumpGitScreen(
       tester,
       fakeApi((m, a) {

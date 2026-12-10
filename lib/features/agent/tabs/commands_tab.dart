@@ -299,7 +299,7 @@ class _CommandEditorState extends ConsumerState<_CommandEditor> {
           CapsField(
             controller: _prompt,
             label: '命令内容 (Prompt 模板)',
-            hint: r'发送给 AI 的提示词, 可用 $1 $2 引用参数',
+            hint: r'发送给 AI 的提示词，可用 $1 $2 引用参数',
             maxLines: 8,
             mono: true,
           ),

@@ -136,7 +136,7 @@ class NotificationService {
       id: _idTurnComplete,
       title: '任务完成',
       body: sessionTitle == null || sessionTitle.isEmpty
-          ? 'AI 已完成回复, 点击查看'
+          ? 'AI 已完成回复，点击查看'
           : '「$sessionTitle」AI 已完成回复',
       taskId: taskId,
       workspaceKey: workspaceKey,
@@ -155,7 +155,7 @@ class NotificationService {
     _showEvent(
       id: id,
       title: '需要确认: $toolName',
-      body: reason == null || reason.isEmpty ? 'AI 请求执行操作, 点击处理' : reason,
+      body: reason == null || reason.isEmpty ? 'AI 请求执行操作，点击处理' : reason,
       taskId: taskId,
       workspaceKey: workspaceKey,
     );

@@ -1,4 +1,6 @@
 import 'dart:async';
+import 'dart:convert';
+
 import 'package:connectivity_plus/connectivity_plus.dart' as connectivity_plus;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -202,7 +204,9 @@ final relayClientProvider = Provider<RelayClient?>((ref) {
         jwtProvider: () async =>
             (await ref.read(secureStorageProvider).getAccount())?.jwt,
         terminalTokenFetcher: (jwt) async =>
-            (await ZcodeAccountApi().issueTerminalToken(jwtOverride: jwt)).token,
+            (await ZcodeAccountApi().issueTerminalToken(
+              jwtOverride: jwt,
+            )).token,
       );
 
       final client = RelayClient(
@@ -300,19 +304,38 @@ class WorkspaceListNotifier extends StateNotifier<AsyncValue<List<Workspace>>> {
     _pushSub = client?.onWorkspaceListUpdated.listen(_onPushUpdate);
     // bridge 重开 (重连/切工作区) 后全局任务库重拉 (window-project 随 bridge 重建)
     _readySub = client?.onRpcReadyChange.listen((ready) {
-      if (ready) unawaited(_refreshTreeTasks());
+      if (ready) unawaited(loadTree());
     });
   }
 
   StreamSubscription<bool>? _readySub;
+
+  /// bootstrap / workspace-list 推送给出的全部活跃工作区 (含草稿对话工作区);
+  /// [state] 里只放项目工作区
+  List<Workspace> _activeWorkspaces = const [];
+
+  /// 开桥用的活跃工作区: 项目工作区优先, 桌面端只开着草稿对话时用草稿的
+  /// (全局项目树是 RPC, 得先有桥才读得到项目列表)
+  Workspace? get bridgeHost => Workspace.bridgeHostOf(_activeWorkspaces);
+
+  /// 进行中的全局项目树拉取 (并发调用共用同一次)
+  Future<void>? _treeInFlight;
+
+  /// 等桥就绪后拉全局项目树 (见 [_refreshTreeTasks]); 同一时刻只拉一次
+  Future<void> loadTree({bool notify = false}) {
+    return _treeInFlight ??= _refreshTreeTasks(
+      notify: notify,
+    ).whenComplete(() => _treeInFlight = null);
+  }
 
   /// 解析推送 payload 并更新 state; 任务列表改由全局任务库刷新
   /// (3.16 起 workspace-list 推送不再含 tasks)
   void _onPushUpdate(Map<String, dynamic> payload) {
     if (payload['result'] is! Map) return;
     try {
+      _activeWorkspaces = Workspace.parseActiveList(payload);
       final workspaces = Workspace.parseList(payload);
-      unawaited(_refreshTreeTasks(notify: true));
+      unawaited(loadTree(notify: true));
       state = AsyncValue.data(workspaces);
       appLog.d('[Workspace] 推送更新: ${workspaces.length} 工作区');
     } catch (e) {
@@ -382,13 +405,15 @@ class WorkspaceListNotifier extends StateNotifier<AsyncValue<List<Workspace>>> {
     state = const AsyncValue.loading();
     try {
       final resp = await _repo!.bootstrap();
+      appLog.d('[Workspace] bootstrap 原始响应: ${briefJson(resp['result'])}');
+      _activeWorkspaces = Workspace.parseActiveList(resp);
       final workspaces = Workspace.parseList(resp);
       // 先出工作区列表 (启动不被任务库阻塞); 任务库后台拉取 —
       // readTree 需 bridge, 启动阶段 bridge 未开, 进聊天页 rpcReady 后
       // 由 _readySub 自动补拉
       state = AsyncValue.data(workspaces);
       appLog.i('[Workspace] bootstrap 完成: ${workspaces.length} 个工作区');
-      unawaited(_refreshTreeTasks());
+      unawaited(loadTree());
     } catch (e, st) {
       appLog.e('[Workspace] bootstrap 加载失败', e, st);
       state = AsyncValue.error(e, st);
@@ -399,9 +424,10 @@ class WorkspaceListNotifier extends StateNotifier<AsyncValue<List<Workspace>>> {
     if (_repo == null) return;
     try {
       final resp = await _repo!.refresh();
+      _activeWorkspaces = Workspace.parseActiveList(resp);
       final workspaces = Workspace.parseList(resp);
       state = AsyncValue.data(workspaces);
-      unawaited(_refreshTreeTasks());
+      unawaited(loadTree());
       appLog.d(
         '[Workspace] 列表刷新完成: ${workspaces.length} 个工作区, ${_ref.read(allTasksProvider).length} 个任务',
       );
@@ -417,6 +443,17 @@ class WorkspaceListNotifier extends StateNotifier<AsyncValue<List<Workspace>>> {
     _readySub?.cancel();
     super.dispose();
   }
+}
+
+/// 诊断用: 截断的 JSON 摘要 (bootstrap / workspace-list 等原始响应入日志)
+String briefJson(Object? value, [int max = 1500]) {
+  String text;
+  try {
+    text = jsonEncode(value);
+  } catch (_) {
+    text = '$value';
+  }
+  return text.length > max ? '${text.substring(0, max)}…' : text;
 }
 
 // ================================================================
@@ -462,64 +499,86 @@ final sessionsIndexSyncProvider = Provider<void>((ref) {
   var disposed = false;
   var subscribing = false;
   StreamSubscription<bool>? readySub;
+  StreamSubscription<String>? runtimeSub;
   StreamSubscription<Map<String, dynamic>>? frameSub;
   String? indexSubscriptionId;
 
+  /// 订阅一次 (不防重入; 失败抛出, 由 [subscribe] 决定是否重试)
+  Future<void> subscribeOnce() async {
+    await client.waitRpcReady(const Duration(seconds: 30));
+    if (disposed) return;
+    // V4 命令前必须先握手 (ChatNotifier 也会做, 这里幂等兜底)
+    await client.v4Handshake();
+    if (disposed) return;
+    await frameSub?.cancel();
+    // 旧订阅显式退订, 避免服务端订阅堆积 (bridge 重开才会自然清理)
+    final oldSub = indexSubscriptionId;
+    if (oldSub != null) {
+      indexSubscriptionId = null;
+      unawaited(
+        client.unsubscribeSessionsIndexV4(subscriptionId: oldSub).catchError((
+          Object e,
+        ) {
+          appLog.d('[SessionsIndex] 旧订阅退订失败 (可忽略): $e');
+        }),
+      );
+    }
+    final (:subscriptionId, :stream) = await client.subscribeSessionsIndexV4(
+      workspacePath: ws.workspacePath,
+      workspaceIdentity: ws.workspaceIdentity,
+    );
+    if (disposed) {
+      unawaited(
+        client
+            .unsubscribeSessionsIndexV4(subscriptionId: subscriptionId)
+            .catchError((_) {}),
+      );
+      return;
+    }
+    indexSubscriptionId = subscriptionId;
+    frameSub = stream.listen(
+      (frame) => _applySessionsIndexFrame(ref, ws, frame),
+      onError: (Object e) => appLog.w('[SessionsIndex] 帧流错误: $e'),
+    );
+    appLog.d('[SessionsIndex] 已订阅: ${ws.name} ($subscriptionId)');
+    // 上报设备信息 (桌面端识别连接的手机); 工作区切换/重连都会走到这里
+    try {
+      client.sendMobileViewState(
+        activeWorkspaceKey: ws.workspaceIdentity,
+        deviceInfo: await DeviceInfoService.build(),
+      );
+    } catch (e) {
+      appLog.d('[SessionsIndex] 设备信息上报失败 (可忽略): $e');
+    }
+  }
+
+  /// 订阅 (同一时刻只跑一个); 瞬时失败 2s 后重试一次。
+  ///
+  /// 「runtime is not running」不算故障: 这个工作区还没打开过对话, agent runtime
+  /// 没起来, 而 sessions-index 订阅是 existing-only 的 (与网页端一致, 不为了
+  /// 订阅列表去拉起 runtime)。打开对话后 runtime 启动,
+  /// [RelayClient.onConversationSubscribed] 会触发补订。
   Future<void> subscribe() async {
     if (disposed || subscribing) return;
     subscribing = true;
     try {
-      await client.waitRpcReady(const Duration(seconds: 30));
-      if (disposed) return;
-      // V4 命令前必须先握手 (ChatNotifier 也会做, 这里幂等兜底)
-      await client.v4Handshake();
-      if (disposed) return;
-      await frameSub?.cancel();
-      // 旧订阅显式退订, 避免服务端订阅堆积 (bridge 重开才会自然清理)
-      final oldSub = indexSubscriptionId;
-      if (oldSub != null) {
-        indexSubscriptionId = null;
-        unawaited(
-          client.unsubscribeSessionsIndexV4(subscriptionId: oldSub).catchError((
-            Object e,
-          ) {
-            appLog.d('[SessionsIndex] 旧订阅退订失败 (可忽略): $e');
-          }),
-        );
-      }
-      final (:subscriptionId, :stream) = await client.subscribeSessionsIndexV4(
-        workspacePath: ws.workspacePath,
-        workspaceIdentity: ws.workspaceIdentity,
-      );
-      if (disposed) {
-        unawaited(
-          client
-              .unsubscribeSessionsIndexV4(subscriptionId: subscriptionId)
-              .catchError((_) {}),
-        );
-        return;
-      }
-      indexSubscriptionId = subscriptionId;
-      frameSub = stream.listen(
-        (frame) => _applySessionsIndexFrame(ref, ws, frame),
-        onError: (Object e) => appLog.w('[SessionsIndex] 帧流错误: $e'),
-      );
-      appLog.d('[SessionsIndex] 已订阅: ${ws.name} ($subscriptionId)');
-      // 上报设备信息 (桌面端识别连接的手机); 工作区切换/重连都会走到这里
-      try {
-        client.sendMobileViewState(
-          activeWorkspaceKey: ws.workspaceIdentity,
-          deviceInfo: await DeviceInfoService.build(),
-        );
-      } catch (e) {
-        appLog.d('[SessionsIndex] 设备信息上报失败 (可忽略): $e');
-      }
-    } catch (e) {
-      appLog.w('[SessionsIndex] 订阅失败: $e');
-      // 握手竞态等瞬时失败: 2s 后重试一次
-      if (!disposed) {
-        await Future<void>.delayed(const Duration(seconds: 2));
-        if (!disposed) await subscribe();
+      for (var attempt = 1; ; attempt++) {
+        try {
+          await subscribeOnce();
+          return;
+        } catch (e) {
+          if ('$e'.contains('runtime is not running')) {
+            appLog.d('[SessionsIndex] agent runtime 未运行, 打开对话后再订阅: ${ws.name}');
+            return;
+          }
+          if (attempt >= 2) {
+            appLog.w('[SessionsIndex] 订阅失败: $e');
+            return;
+          }
+          appLog.d('[SessionsIndex] 订阅失败, 2s 后重试: $e');
+          await Future<void>.delayed(const Duration(seconds: 2));
+          if (disposed) return;
+        }
       }
     } finally {
       subscribing = false;
@@ -530,11 +589,21 @@ final sessionsIndexSyncProvider = Provider<void>((ref) {
   readySub = client.onRpcReadyChange.listen((ready) {
     if (ready) subscribe();
   });
+  // 这个工作区的会话订阅成功 = runtime 已运行 → 补上之前因 runtime 未运行
+  // 而没订成的 sessions-index (已有订阅时不重复订)
+  runtimeSub = client.onConversationSubscribed.listen((workspaceKey) {
+    if (disposed || indexSubscriptionId != null || subscribing) return;
+    final mine = ws.workspaceIdentity.isNotEmpty
+        ? ws.workspaceIdentity
+        : ws.workspacePath;
+    if (workspaceKey == mine) subscribe();
+  });
   unawaited(subscribe());
 
   ref.onDispose(() {
     disposed = true;
     readySub?.cancel();
+    runtimeSub?.cancel();
     frameSub?.cancel();
     final sid = indexSubscriptionId;
     if (sid != null) {

@@ -433,7 +433,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final account = await storage.getAccount();
     if (session == null || !session.isValid || account == null) {
       ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未登录, 无可导出凭证')),
+        const SnackBar(content: Text('未登录，无可导出凭证')),
       );
       return;
     }
@@ -452,7 +452,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (ctx) => AlertDialog(
         title: const Text('连接凭证已复制'),
         content: const Text(
-          '剪贴板里是 JSON (deviceSid/mid/jwt)。仅用于协议调试, '
+          '剪贴板里是 JSON (deviceSid/mid/jwt)。仅用于协议调试，'
           '请勿转发他人; 调试完成后可重新登录使该 JWT 失效。',
         ),
         actions: [
@@ -643,7 +643,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 child: Align(
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    '画中画小窗正文的可视行数, 修改后即时生效',
+                    '画中画小窗正文的可视行数，修改后即时生效',
                     style: Theme.of(context).textTheme.bodySmall,
                   ),
                 ),
@@ -875,7 +875,7 @@ Future<void> _showGlmCredentialEditor(
                 const SizedBox(height: 4),
                 Text(
                   'API Key 在智谱开放平台 → API Keys 获取。'
-                  '默认走 open.bigmodel.cn, z.ai 国际站可改 Base URL。',
+                  '默认走 open.bigmodel.cn，z.ai 国际站可改 Base URL。',
                   style: theme.textTheme.bodySmall,
                 ),
                 const SizedBox(height: 16),
