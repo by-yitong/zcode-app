@@ -31,7 +31,7 @@ Headers:
 
 - 设备 `device_sid` 与 `mid` 来自远控设备记录；HTTP token 接口使用账号 JWT 换取短时 terminal token。不要把 OAuth 模型供应商 token 与 relay token 混为一谈。
 - WebSocket query 至少包含 `token`、`mid`；当前 App 不依赖浏览器 Cookie 或旧 URL 的 `sid/hash` HMAC 凭据。
-- 上游合约定义 `client_ts` 为 Unix 秒。**本地当前实现 `_ts()` 返回毫秒**，并用于 `auth_init`、心跳和 `data` 封装；这是与上游 schema 不一致的待处理项，发送前应统一为秒并验证真实 relay 兼容性。
+- 上游合约定义 `client_ts` 为 Unix 秒。本地 `_ts()` 已改为返回 Unix 秒（2026-12-10），用于 `auth_init`、心跳和 `data` 封装；mobile-view-state 的 `updatedAt` 不走 `_ts()`，按网页端 `Date.now()` 发毫秒。
 - Relay 有 HTTP 设备注册/列表/删除及 token 接口；workspace、bridge、RPC 等远控业务仍通过 WebSocket。
 
 ### auth_init / auth_ack
@@ -779,7 +779,7 @@ authorizeUrl: <VITE_ZAI_OAUTH_ORIGIN>  // chat.z.ai
 - 服务端回 auth_ack，含 device_sid 与 pair_status（waiting / matched）。认证成功不等于已配对或 bridge 已就绪。
 - V2 不使用旧版 auth_challenge / auth_response HMAC 流程；认证凭据是 query 中的短时 terminal token。
 - 配对后以 pair_status_query 查询状态；业务消息采用 {type:"data",payload,client_ts?} 外层封装。Relay 合约把时间戳定义为 Unix 秒。
-- **已发现的本地差异**：RelayClient._ts()（lib/core/relay/relay_client.dart）返回 Unix 毫秒，并用于 auth_init、保活及 data。上游 schema 限定 Unix 秒，应统一并实测，避免误报为符合 schema。
+- **已修复（2026-12-10）**：RelayClient._ts() 已改为 Unix 秒；mobile-view-state 的 `updatedAt` 仍发毫秒（网页端 `Date.now()` 同款）；V4 envelope 的 `issuedAt` 和各处命令 ID 用的毫秒是另外的字段，不动。
 
 ### 业务消息与 V4 RPC
 
@@ -795,6 +795,5 @@ authorizeUrl: <VITE_ZAI_OAUTH_ORIGIN>  // chat.z.ai
 ### 已确认与待处理
 
 - **协议匹配**：App 当前使用的 Relay V2 路径、terminal token、认证消息、配对探活、data 封装、工作区 bridge 与 V4 RPC，在开源仓库均有相应合约/实现。
-- **需要修复**：统一 _ts() 的秒/毫秒单位，并验证线上行为；检查 Relay 外层每个时间字段，不要将 RPC 业务时间戳一并误改。
-- **需要运行时验证**：本轮只做源码静态比对，未连接生产 Relay；token 过期、并发设备踢线、bridge 独占等行为不从旧 probe 推断。
+- **需要运行时验证**：本轮只做源码静态比对 + 本地 analyze/测试，未连接生产 Relay；token 过期、并发设备踢线、bridge 独占等行为不从旧 probe 推断。`_ts()` 改秒后需一次真机联调确认 auth_init 不再被拒。
 - **历史清理**：本文前面的 2026-06 方法目录、旧字段示例和待验证项目仍供追溯；新接入请使用 Relay V2 与 V4 章节/规格。

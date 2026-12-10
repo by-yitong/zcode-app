@@ -463,7 +463,10 @@ class RelayClient {
   // 消息处理
   // ================================================================
 
-  int _ts() => DateTime.now().millisecondsSinceEpoch;
+  /// Relay V2 外层时间戳: 上游 contract.ts 定义为 Unix 秒
+  /// (unixSeconds, 上限 253402300799; 毫秒值会超限被 zod 拒收)。
+  /// 注意 mobile-view-state 的 updatedAt 不走这里, 网页端发的是 Date.now() 毫秒。
+  int _ts() => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   void _sendRaw(Map<String, dynamic> msg) {
     if (_socket == null) return;
@@ -482,7 +485,8 @@ class RelayClient {
       'viewState': {
         'activeWorkspaceKey': activeWorkspaceKey,
         if (activeTaskId != null) 'activeTaskId': activeTaskId,
-        'updatedAt': _ts(),
+        // 网页端同款: updatedAt 发 Date.now() 毫秒, 不是 Relay 外层的秒。
+        'updatedAt': DateTime.now().millisecondsSinceEpoch,
       },
       'deviceInfo': deviceInfo,
     });
