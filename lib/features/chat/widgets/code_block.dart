@@ -46,26 +46,20 @@ class CodeBlockState extends State<CodeBlock> {
         : widget.code;
 
     return Container(
-      margin: const EdgeInsets.symmetric(vertical: AppSpacing.xs),
+      margin: const EdgeInsets.symmetric(vertical: 6),
       decoration: BoxDecoration(
         color: isDark
             ? theme.colorScheme.surfaceContainerLowest
-            : theme.colorScheme.surfaceContainerHighest,
-        borderRadius: BorderRadius.circular(AppRadius.sm),
-        border: Border.all(color: theme.dividerColor.withValues(alpha: 0.3)),
+            : theme.colorScheme.surfaceContainerLow,
+        borderRadius: BorderRadius.circular(AppRadius.md),
       ),
+      clipBehavior: Clip.antiAlias,
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           // 顶栏: 语言标签 + 行数 + 复制按钮
           Container(
-            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-            decoration: BoxDecoration(
-              color: isDark ? const Color(0xFF161719) : const Color(0xFFEFF2F5),
-              borderRadius: const BorderRadius.vertical(
-                top: Radius.circular(8),
-              ),
-            ),
+            padding: const EdgeInsets.fromLTRB(14, 8, 8, 0),
             child: Row(
               children: [
                 if (widget.language != null)
@@ -121,7 +115,7 @@ class CodeBlockState extends State<CodeBlock> {
           // 代码内容: 语法高亮 + 横向滚动
           SingleChildScrollView(
             scrollDirection: Axis.horizontal,
-            padding: const EdgeInsets.all(12),
+            padding: const EdgeInsets.fromLTRB(14, 6, 14, 14),
             child: CodeHighlightView(
               code: displayCode,
               language: widget.language,
@@ -138,13 +132,7 @@ class CodeBlockState extends State<CodeBlock> {
                   horizontal: 12,
                   vertical: 6,
                 ),
-                decoration: BoxDecoration(
-                  border: Border(
-                    top: BorderSide(
-                      color: theme.dividerColor.withValues(alpha: 0.2),
-                    ),
-                  ),
-                ),
+                color: theme.colorScheme.onSurface.withValues(alpha: 0.04),
                 child: Row(
                   mainAxisAlignment: MainAxisAlignment.center,
                   children: [

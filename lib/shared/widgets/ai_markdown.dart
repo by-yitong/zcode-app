@@ -2,13 +2,14 @@
 ///
 /// 取代 vendored 旧 markdown 包 (chatMarkdownStyleSheet + 手动表格拆段):
 /// gpt_markdown 的默认表格自带横向滚动容器, 整段文本一次渲染即可。
-/// 样式令牌迁移自旧 `lib/shared/theme/chat_markdown_style.dart`, 设计约定不变:
-/// - 标题在气泡语境下降阶: 18/16/14, 四级以下与正文同号靠字重;
-/// - 引用块用左侧电光蓝 45% 竖线, 无底色;
-/// - 分隔线 1px 发丝线;
-/// - 链接品牌电光蓝 w500;
-/// - 行内代码 codeBg 底 + kMonoFont;
-/// - 表格 1px outlineVariant 40% 网格 + h10 v6 单元格内边距, 表头加粗不加底。
+/// 样式约定 (2026-12-11 按 Muse App 观感重排, 用户反馈旧版丑):
+/// - 正文 15px/1.55 (旧 14/1.6 又小又散);
+/// - 标题降阶 17/16/15, 半粗, 上留白大于下留白;
+/// - 引用块中性灰竖线 + 极淡底色 (旧电光蓝竖线太跳);
+/// - 链接品牌蓝 w500 无下划线;
+/// - 行内代码 codeBg 底 + kMonoFont, 内边距收紧;
+/// - 列表缩进 20 (旧 24 太深), 圆点小而淡;
+/// - 表格去网格边框: 表头填充底 + 隔行极淡条纹 (用户不喜边框)。
 ///
 /// [AiMarkdown.minimal] 模式 (用户气泡/计划卡/审批卡): 只接管正文/标题基准/
 /// 行内代码, 其余块级样式交给包默认 — 不复制第二套样式表。
@@ -111,8 +112,8 @@ class _AiMarkdownState extends State<AiMarkdown> {
         widget.bodyStyle ??
         TextStyle(
           color: ink,
-          fontSize: AppTextSizes.bodyMd,
-          height: minimal ? 1.5 : 1.6,
+          fontSize: AppTextSizes.body,
+          height: minimal ? 1.5 : 1.55,
         );
     final borderColor = theme.colorScheme.outlineVariant.withValues(alpha: 0.4);
 
@@ -131,16 +132,16 @@ class _AiMarkdownState extends State<AiMarkdown> {
       linkHoverColor: AppColors.accentHover,
       // 旧观感没有 h1 底部分隔线, 关掉包默认的 h1 rule
       autoAddDividerLineAfterH1: false,
-      // 标题降阶阶梯 (迁移自旧 chatMarkdownStyleSheet h1-h6)
-      h1: heading ?? _h(ink, AppTextSizes.title, FontWeight.w700, 1.4),
+      // 标题降阶阶梯: 17/16/15 半粗, 四级以下与正文同号靠字重
+      h1: heading ?? _h(ink, 17, FontWeight.w700, 1.35),
       h2: heading ?? _h(ink, AppTextSizes.titleSm, FontWeight.w700, 1.4),
-      h3: heading ?? _h(ink, AppTextSizes.bodyMd, FontWeight.w700, 1.5),
-      h4: heading ?? _h(ink, AppTextSizes.bodyMd, FontWeight.w600, 1.5),
+      h3: heading ?? _h(ink, AppTextSizes.body, FontWeight.w600, 1.45),
+      h4: heading ?? _h(ink, AppTextSizes.body, FontWeight.w600, 1.45),
       h5:
           heading ??
           _h(
             ink.withValues(alpha: 0.85),
-            AppTextSizes.bodySm,
+            AppTextSizes.bodyMd,
             FontWeight.w600,
             1.5,
           ),
@@ -148,7 +149,7 @@ class _AiMarkdownState extends State<AiMarkdown> {
           heading ??
           _h(
             ink.withValues(alpha: 0.7),
-            AppTextSizes.label,
+            AppTextSizes.bodySm,
             FontWeight.w600,
             1.5,
           ),
@@ -166,28 +167,28 @@ class _AiMarkdownState extends State<AiMarkdown> {
                 ),
           )
         : GptMarkdownStyleSheet(
-            // 引用块: 左侧电光蓝 45% 竖线 + 墨色降一档, 无底色
+            // 引用块: 中性灰竖线 + 极淡底色, 墨色降一档
             blockQuote: BlockQuoteStyle(
-              barWidth: 3,
-              barColor: AppColors.accent.withValues(alpha: 0.45),
+              barWidth: 2.5,
+              barColor: ink.withValues(alpha: 0.25),
+              barRadius: const Radius.circular(2),
+              backgroundColor: ink.withValues(alpha: 0.04),
               padding: const EdgeInsets.only(
-                left: AppSpacing.sm + 2,
-                top: 2,
-                bottom: 2,
+                left: AppSpacing.md,
+                right: AppSpacing.sm,
+                top: 6,
+                bottom: 6,
               ),
-              margin: const EdgeInsets.symmetric(vertical: 2),
+              margin: const EdgeInsets.symmetric(vertical: 6),
               textStyle: TextStyle(
-                color: ink.withValues(alpha: 0.8),
-                fontSize: AppTextSizes.bodyMd,
-                height: 1.6,
+                color: ink.withValues(alpha: 0.85),
+                fontSize: AppTextSizes.body,
+                height: 1.55,
               ),
             ),
-            // 标题留白 (包只支持全级别统一 padding, 取 h1/h2 档)
+            // 标题留白: 上多下少, 把标题黏在它带的内容上
             heading: const HeadingStyle(
-              padding: EdgeInsets.only(
-                top: AppSpacing.sm,
-                bottom: AppSpacing.xs,
-              ),
+              padding: EdgeInsets.only(top: 14, bottom: 6),
             ),
             // 链接: 品牌电光蓝 (替代包默认硬编码 blue/red);
             // 调用方传入 linkStyle 时优先 (如用户气泡白字下划线)。
@@ -195,6 +196,7 @@ class _AiMarkdownState extends State<AiMarkdown> {
                 const LinkStyle(
                   color: AppColors.accent,
                   fontWeight: FontWeight.w500,
+                  decoration: TextDecoration.none,
                 ),
             inlineCode:
                 widget.inlineCode ??
@@ -203,29 +205,45 @@ class _AiMarkdownState extends State<AiMarkdown> {
                   color: ink,
                   backgroundColor: codeBg,
                   borderColor: Colors.transparent,
-                  fontSizeFactor: AppTextSizes.monoSm / AppTextSizes.bodyMd,
+                  borderRadius: const Radius.circular(6),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 5,
+                    vertical: 1,
+                  ),
+                  fontSizeFactor: 0.87,
                 ),
-            list: const ListStyle(indent: AppSpacing.xl),
+            list: ListStyle(
+              indent: 20,
+              gapAfterMarker: 8,
+              bulletSize: 5,
+              bulletColor: ink.withValues(alpha: 0.5),
+              markerTextStyle: TextStyle(color: ink.withValues(alpha: 0.65)),
+            ),
             checkbox: const CheckboxStyle(checkedColor: AppColors.accent),
-            // 表格: 1px 发丝网格 + 圆角, 表头加粗无底色 (默认即带横向滚动)
+            // 表格: 去网格边框, 表头填充底 + 隔行极淡条纹区分行
             table: TableStyle(
-              borderColor: borderColor,
-              borderWidth: 1,
+              borderColor: Colors.transparent,
+              borderWidth: 0,
               borderRadius: const Radius.circular(AppRadius.sm),
               cellPadding: const EdgeInsets.symmetric(
-                horizontal: 10,
-                vertical: 6,
+                horizontal: 12,
+                vertical: 8,
               ),
-              headerBackground: Colors.transparent,
-              rowStripeColor: Colors.transparent,
+              headerBackground: theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.7),
+              rowStripeColor: ink.withValues(alpha: 0.03),
               headerTextStyle: TextStyle(
-                fontWeight: FontWeight.w700,
-                color: ink,
+                fontWeight: FontWeight.w600,
+                color: ink.withValues(alpha: 0.85),
                 fontSize: AppTextSizes.bodySm,
               ),
             ),
-            // 分隔线: 1px 发丝线
-            hr: HrStyle(thickness: 1, color: borderColor),
+            // 分隔线: 1px 发丝线, 上下留白
+            hr: HrStyle(
+              thickness: 1,
+              color: borderColor,
+              padding: const EdgeInsets.symmetric(vertical: 10),
+            ),
           );
   }
 
