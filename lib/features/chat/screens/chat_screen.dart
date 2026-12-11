@@ -792,11 +792,14 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     final theme = Theme.of(context);
     final state = widget.state;
 
-    // ★ extendBodyBehindAppBar 时 Scaffold 已把 appBar 高度算进 body 的
-    // MediaQuery.padding.top (= 状态栏 + 64 胶囊栏), topInset 即胶囊栏
-    // 底边。之前各处再 +64 是重复计算, 重连横幅/计划面板整体下移一大截
-    // (真机截图实证: 横幅离胶囊约 80dp 空白)。
-    final topInset = MediaQuery.of(context).padding.top;
+    // ★ topInset = 胶囊栏底边 (状态栏 + 64)。注意 build 的 context 在
+    // Scaffold 之上, 这里的 MediaQuery.padding.top 只有状态栏; 而 body
+    // 内部的 padding.top 已被 Scaffold 算入 appBar 高度。历史上两处
+    // 混用: body 内再 +64 → 横幅/计划面板下移一大截 (离胶囊 80dp 空白);
+    // build 里只取 padding.top → 横幅/todo 条钻到胶囊底下被遮挡。
+    // 统一在 build 里算好 topInset 传下去, body 内不要再碰 padding.top。
+    final topInset =
+        MediaQuery.of(context).padding.top + ChatFloatingHeader.barHeight;
     // 顶部横幅类 (连接状态/错误/计划批准) 是否在 Column 流里占位:
     // 占位时列表区已被顶到横幅之下, 浮动面板只需小间距; 无横幅时
     // 列表区从屏幕顶起 (内容穿过胶囊栏), 面板要自己避开胶囊栏。
@@ -1092,7 +1095,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               children: [
                 // 底层: 骨架屏 / 空状态 / 消息列表
                 state.isLoadingHistory && state.messages.isEmpty
-                    ? _buildSkeleton(theme)
+                    ? _ChatSkeleton(theme: theme, topInset: topInset)
                     : state.messages.isEmpty
                     ? _buildWorkspaceHome(theme)
                     : Stack(
@@ -1349,102 +1352,17 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     );
   }
 
-  /// 消息加载骨架屏
-  Widget _buildSkeleton(ThemeData theme) {
-    final shimmerColor = theme.colorScheme.surfaceContainerHighest;
-    // 内容可穿过顶部: 骨架从胶囊栏下开始
-    final topInset =
-        AppSpacing.sm + MediaQuery.of(context).padding.top;
-    return Padding(
-      padding: EdgeInsets.fromLTRB(AppSpacing.md, topInset, AppSpacing.md, 0),
-      child: Column(
-        children: List.generate(4, (i) {
-          final isLeft = i % 2 == 0;
-          return Padding(
-            padding: const EdgeInsets.only(bottom: AppSpacing.md),
-            child: Row(
-              mainAxisAlignment: isLeft
-                  ? MainAxisAlignment.start
-                  : MainAxisAlignment.end,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (isLeft) ...[
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: shimmerColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                  const SizedBox(width: 6),
-                ],
-                Flexible(
-                  child: Container(
-                    width: MediaQuery.sizeOf(context).width * 0.7,
-                    padding: const EdgeInsets.all(AppSpacing.md),
-                    decoration: BoxDecoration(
-                      color: shimmerColor,
-                      borderRadius: BorderRadius.circular(AppRadius.lg),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Container(
-                          width: double.infinity,
-                          height: 14,
-                          decoration: BoxDecoration(
-                            color: panelSurface(context),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          width: double.infinity,
-                          height: 14,
-                          decoration: BoxDecoration(
-                            color: panelSurface(context),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Container(
-                          width: i.isEven ? 180 : 120,
-                          height: 14,
-                          decoration: BoxDecoration(
-                            color: panelSurface(context),
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-                if (!isLeft) ...[
-                  const SizedBox(width: 6),
-                  Container(
-                    width: 28,
-                    height: 28,
-                    decoration: BoxDecoration(
-                      color: shimmerColor,
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ],
-              ],
-            ),
-          );
-        }),
-      ),
-    );
-  }
-
   /// 工作区主页 — 新会话空状态 (时段问候语, 对齐网页手机端)
   Widget _buildWorkspaceHome(ThemeData theme) {
     final (greeting, sub) = _greetingForNow();
     // 内容可穿过顶部: 空态垂直居中时避开胶囊栏
+    // (此 context 在 Scaffold 之上, padding.top 只有状态栏, 需 +胶囊栏)
     return Padding(
-      padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
+      padding: EdgeInsets.only(
+        top:
+            MediaQuery.of(context).padding.top +
+            ChatFloatingHeader.barHeight,
+      ),
       child: Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,
@@ -2558,3 +2476,73 @@ class _AttachmentChip extends StatelessWidget {
 }
 
 /// + 菜单项 (图标 + 文字, 网格布局)
+
+/// 消息加载骨架屏: 低对比灰条 + 呼吸脉冲, 模拟助手段落。
+/// 旧版是灰气泡里塞白条, 对比刺眼且顶条钻到胶囊底下 (用户反馈丑)。
+class _ChatSkeleton extends StatefulWidget {
+  final ThemeData theme;
+
+  /// 胶囊栏底边偏移, 骨架从它下方开始
+  final double topInset;
+
+  const _ChatSkeleton({required this.theme, required this.topInset});
+
+  @override
+  State<_ChatSkeleton> createState() => _ChatSkeletonState();
+}
+
+class _ChatSkeletonState extends State<_ChatSkeleton>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulse = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 1100),
+  )..repeat(reverse: true);
+
+  @override
+  void dispose() {
+    _pulse.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final ink = widget.theme.colorScheme.onSurface;
+    // 每组段落的行宽比例 (末行短), 组间大间距
+    const groups = [
+      [0.92, 0.98, 0.55],
+      [0.85, 0.95, 0.70, 0.40],
+      [0.95, 0.60],
+    ];
+    return Padding(
+      padding: EdgeInsets.fromLTRB(
+        AppSpacing.lg,
+        widget.topInset + AppSpacing.lg,
+        AppSpacing.lg,
+        0,
+      ),
+      child: FadeTransition(
+        opacity: Tween<double>(begin: 0.45, end: 1).animate(
+          CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            for (final group in groups) ...[
+              for (final w in group)
+                Container(
+                  width: MediaQuery.sizeOf(context).width * w * 0.88,
+                  height: 12,
+                  margin: const EdgeInsets.only(bottom: 10),
+                  decoration: BoxDecoration(
+                    color: ink.withValues(alpha: 0.08),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                ),
+              const SizedBox(height: 18),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+}

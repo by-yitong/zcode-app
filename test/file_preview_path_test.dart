@@ -57,6 +57,43 @@ void main() {
       expect(t.line, isNull);
     });
 
+    test('Windows 绝对路径不拼 workspace (真机三层嵌套回归)', () {
+      const ws = r'C:\Users\admin\.zcode\workspace\draft-1';
+      const abs = r'C:\Users\admin\.zcode\workspace\draft-1\handoff\a.txt';
+      final t = parseFileLinkTarget(abs, workspace: ws);
+      expect(t.path, abs);
+      // 调用方与预览页各解析一次也幂等
+      final t2 = parseFileLinkTarget(t.path, workspace: ws);
+      expect(t2.path, abs);
+    });
+
+    test('Windows 相对路径用反斜杠拼接', () {
+      final t = parseFileLinkTarget(
+        'handoff/a.txt',
+        workspace: r'C:\Users\admin\ws',
+      );
+      expect(t.path, r'C:\Users\admin\ws\handoff\a.txt');
+    });
+
+    test('已带 workspace 前缀不重复拼', () {
+      final t = parseFileLinkTarget('/home/w/lib/x.dart', workspace: '/home/w');
+      expect(t.path, '/home/w/lib/x.dart');
+      final t2 = parseFileLinkTarget('lib/x.dart', workspace: '/home/w');
+      final t3 = parseFileLinkTarget(t2.path, workspace: '/home/w');
+      expect(t3.path, '/home/w/lib/x.dart');
+    });
+
+    test('Windows 路径行号尾缀', () {
+      final t = parseFileLinkTarget(r'C:\a\b.dart:42');
+      expect(t.path, r'C:\a\b.dart');
+      expect(t.line, 42);
+    });
+
+    test('file:///C:/ 盘符形态', () {
+      final t = parseFileLinkTarget('file:///C:/a/b.txt');
+      expect(t.path, 'C:/a/b.txt');
+    });
+
     test('前后空白与首尾 trim', () {
       final t = parseFileLinkTarget('  /a/b.dart  ');
       expect(t.path, '/a/b.dart');

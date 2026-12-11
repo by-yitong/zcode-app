@@ -23,23 +23,36 @@ class FileLinkTarget {
 /// 行号后缀 `:42` (纯数字才算行号, 避免误伤普通冒号路径)
 final RegExp _lineSuffixRe = RegExp(r':(\d+)$');
 
+/// Windows 绝对路径: 盘符 `C:\...` / `C:/...` 或 UNC `\\host\share`
+final RegExp _winAbsRe = RegExp(r'^[A-Za-z]:[\\/]|^\\\\');
+
+/// 是否绝对路径 (POSIX `/` 开头或 Windows 盘符/UNC)。
+/// 之前只认 `/`, Windows 桌面端的 `C:\...` 被当相对路径拼上
+/// workspace, 且调用方与预览页各拼一次 → 路径三层嵌套打不开
+/// (真机截图实证)。
+bool _isAbsolutePath(String p) => p.startsWith('/') || _winAbsRe.hasMatch(p);
+
 /// 解析 markdown 链接 / 变更文件条目 → (绝对或相对)路径 + 可选行号。
 ///
-/// - `file://` URI → 去掉 scheme 得本地路径
-/// - `/` 开头绝对路径 → 原样; 尾缀 `:42` 解析为初始行号并剥离
-///   (仅处理 `/` 开头路径, 避免误伤 Windows 盘符场景)
-/// - 相对路径 → 与 [workspace] 拼接 (剥离开头 `./`); 无 workspace 时原样返回
+/// - `file://` URI → 去掉 scheme 得本地路径 (含 file:///C:/... 盘符形态)
+/// - 绝对路径 (POSIX/Windows) → 原样; 尾缀 `:42` 解析为初始行号并剥离
+/// - 相对路径 → 与 [workspace] 拼接 (剥离开头 `./`); 已带 workspace
+///   前缀时不重复拼 (幂等, 调用方与预览页都会解析一次)
 FileLinkTarget parseFileLinkTarget(String raw, {String? workspace}) {
   var p = raw.trim();
 
   // file:// URI → 去掉 scheme 得本地路径
   if (p.startsWith('file://')) {
     p = p.substring('file://'.length);
+    // file:///C:/... → /C:/... → C:/...
+    if (p.length >= 3 && p[0] == '/' && _winAbsRe.hasMatch(p.substring(1))) {
+      p = p.substring(1);
+    }
   }
 
-  // 尾缀 :42 → 行号 (仅 `/` 开头路径处理, 防 Windows 盘符误伤)
+  // 尾缀 :42 → 行号 (绝对路径才处理; 盘符冒号在开头, 不会被尾缀正则误伤)
   int? line;
-  if (p.startsWith('/')) {
+  if (_isAbsolutePath(p)) {
     final m = _lineSuffixRe.firstMatch(p);
     if (m != null) {
       line = int.tryParse(m.group(1)!);
@@ -49,12 +62,19 @@ FileLinkTarget parseFileLinkTarget(String raw, {String? workspace}) {
 
   // 相对路径 → 与 workspace 拼接
   final ws = (workspace ?? '').trim();
-  if (!p.startsWith('/') && ws.isNotEmpty) {
+  if (!_isAbsolutePath(p) && ws.isNotEmpty) {
     var rel = p;
-    while (rel.startsWith('./')) {
+    while (rel.startsWith('./') || rel.startsWith('.\\')) {
       rel = rel.substring(2);
     }
-    p = ws.endsWith('/') ? '$ws$rel' : '$ws/$rel';
+    // 幂等: 已经拼过 workspace 前缀 (分隔符两种写法都认) 不再拼
+    final normP = p.replaceAll('\\', '/');
+    final normWs = ws.replaceAll('\\', '/').replaceAll(RegExp(r'/+$'), '');
+    if (normP != normWs && !normP.startsWith('$normWs/')) {
+      final sep = ws.contains('\\') && !ws.contains('/') ? '\\' : '/';
+      final relNorm = sep == '\\' ? rel.replaceAll('/', '\\') : rel;
+      p = ws.endsWith(sep) ? '$ws$relNorm' : '$ws$sep$relNorm';
+    }
   }
 
   return FileLinkTarget(path: p, line: line);
