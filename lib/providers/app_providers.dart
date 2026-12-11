@@ -52,6 +52,7 @@ final networkInfoProvider =
     StreamProvider<List<connectivity_plus.ConnectivityResult>>((ref) async* {
       final connectivity = connectivity_plus.Connectivity();
       var wasOffline = false;
+      List<connectivity_plus.ConnectivityResult>? lastResults;
       yield* connectivity.onConnectivityChanged.map((results) {
         final logger = ref.read(loggerProvider);
         final offline = results.contains(
@@ -62,7 +63,30 @@ final networkInfoProvider =
         } else if (wasOffline) {
           wasOffline = false;
           logger.i('[Network] 网络已恢复: $results');
+          // 网络恢复 → 清退避并立即重连 (否则要等完整退避阶梯, 体感「等半天」)
+          unawaited(
+            ref.read(relayClientProvider)?.onNetworkRestored() ?? Future.value(),
+          );
         }
+        // 在线状态下接口切换 (wifi↔蜂窝) 也探活一次, 半开连接不必等心跳超时
+        final prev = lastResults;
+        final sameResults =
+            prev != null &&
+            prev.length == results.length &&
+            prev.toSet().containsAll(results);
+        if (!offline && prev != null && !sameResults) {
+          final hadOnline = prev.any(
+            (r) => r != connectivity_plus.ConnectivityResult.none,
+          );
+          if (hadOnline) {
+            logger.i('[Network] 接口切换: $prev → $results');
+            unawaited(
+              ref.read(relayClientProvider)?.onNetworkRestored() ??
+                  Future.value(),
+            );
+          }
+        }
+        lastResults = results;
         return results;
       });
     });
