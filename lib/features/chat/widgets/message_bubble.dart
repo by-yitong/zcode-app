@@ -69,6 +69,11 @@ class MessageBubble extends StatefulWidget {
   /// ★ 工作区路径 (markdown 文件链接 / 变更文件条目 → 预览页拼相对路径)
   final String workspacePath;
 
+  /// ★ 文件变更详情加载器 (turnHeader target → conversationFileChangesV4
+  /// 结果; null = 只能靠工具活动刮取, bash 改的文件看不到)
+  final Future<Map<String, dynamic>> Function(int rowId, String entityId)?
+  fileChangesLoader;
+
   const MessageBubble({
     required this.message,
     required this.theme,
@@ -82,6 +87,7 @@ class MessageBubble extends StatefulWidget {
     this.subagentLiveRefresh,
     this.attachmentLoader,
     required this.workspacePath,
+    this.fileChangesLoader,
   });
 
   @override
@@ -681,6 +687,8 @@ class MessageBubbleState extends State<MessageBubble> {
               inkColor: aiInk,
               fileChanges: message.fileChanges,
               workspacePath: widget.workspacePath,
+              target: message.fileChangesTarget,
+              loader: widget.fileChangesLoader,
             ),
           ),
         );
@@ -753,6 +761,8 @@ class MessageBubbleState extends State<MessageBubble> {
               inkColor: aiInk,
               fileChanges: message.fileChanges,
               workspacePath: widget.workspacePath,
+              target: message.fileChangesTarget,
+              loader: widget.fileChangesLoader,
             ),
           ),
         );

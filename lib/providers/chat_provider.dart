@@ -602,6 +602,10 @@ class DisplayMessage {
   /// 本轮文件变更统计 (wire: turnHeader.fileChanges, 权威来源)
   final V4TurnFileChanges? fileChanges;
 
+  /// 本轮 turnHeader 行定位 (conversationFileChangesV4 的 target);
+  /// header 缺 entityId (老数据) 时为 null, UI 回退工具活动刮取。
+  final ({int rowId, String entityId})? fileChangesTarget;
+
   DisplayMessage({
     required this.id,
     required this.role,
@@ -616,6 +620,7 @@ class DisplayMessage {
     this.workedMs,
     this.turnStartedAt,
     this.fileChanges,
+    this.fileChangesTarget,
     DateTime? createdAt,
   }) : createdAt = createdAt ?? DateTime.now();
 
@@ -631,6 +636,7 @@ class DisplayMessage {
     int? workedMs,
     DateTime? turnStartedAt,
     V4TurnFileChanges? fileChanges,
+    ({int rowId, String entityId})? fileChangesTarget,
   }) {
     return DisplayMessage(
       id: id,
@@ -646,6 +652,7 @@ class DisplayMessage {
       workedMs: workedMs ?? this.workedMs,
       turnStartedAt: turnStartedAt ?? this.turnStartedAt,
       fileChanges: fileChanges ?? this.fileChanges,
+      fileChangesTarget: fileChangesTarget ?? this.fileChangesTarget,
       createdAt: createdAt,
     );
   }
@@ -1090,6 +1097,31 @@ class ChatNotifier extends StateNotifier<ChatState> {
       appLog.w('[Chat] 压缩失败: $e');
       state = state.copyWith(isResponding: false, error: '压缩失败: $e');
     }
+  }
+
+  /// 拉某轮的文件变更详情 (清单 + diff patches) — 变更摘要卡展开时调用。
+  ///
+  /// 之前 UI 只能从工具活动刮文件路径, bash/脚本改的文件刮不到,
+  /// 点开摘要是空的; 官方路径是 conversationFileChangesV4 按
+  /// turnHeader target 查询。
+  Future<Map<String, dynamic>> fetchFileChanges({
+    required int targetRowId,
+    required String targetEntityId,
+  }) async {
+    final taskId = _taskId;
+    final epoch = _v4LogEpoch;
+    if (taskId == null || epoch == null || epoch.isEmpty) {
+      throw StateError('会话未就绪, 无法获取文件变更');
+    }
+    return _relay.conversationFileChangesV4(
+      workspacePath: _ref.workspacePath,
+      workspaceIdentity: _ref.workspaceIdentity,
+      sessionId: taskId,
+      targetRowId: targetRowId,
+      targetEntityId: targetEntityId,
+      baseRevision: _v4Revision,
+      baseLogEpoch: epoch,
+    );
   }
 
   /// 立即发送排队项 (sendQueuedNow — 相当于引导, 立即打断注入)
@@ -2224,6 +2256,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
         }
         if (est > 0) worked = est;
       }
+      final headerEntityId = header?.entityId;
       final m = DisplayMessage(
         id: id,
         role: 'assistant',
@@ -2239,6 +2272,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
             ? null
             : DateTime.fromMillisecondsSinceEpoch(header!.startedAt!),
         fileChanges: header?.fileChanges,
+        fileChangesTarget:
+            header != null &&
+                headerEntityId != null &&
+                headerEntityId.isNotEmpty
+            ? (rowId: header!.rowId, entityId: headerEntityId)
+            : null,
         createdAt: header?.startedAt == null
             ? null
             : DateTime.fromMillisecondsSinceEpoch(header!.startedAt!),

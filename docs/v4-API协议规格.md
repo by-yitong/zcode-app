@@ -369,13 +369,24 @@ args: [{ workspacePath, workspaceIdentity?, sessionId }]
 ```
 
 #### conversationFileChangesV4
-获取文件变更。
+获取某轮文件变更详情 (清单 + diff patches)。官方开源 zcode-protocol-v4
+transport schema 实证 (2026-12-11): target = 该轮 turnHeader 行的
+{rowId, entityId}; 之前 App 漏传 target 且 UI 从未调用, 变更摘要只能
+靠工具活动刮路径, bash 改的文件点开是空的。
 ```typescript
 args: [{
   workspacePath, workspaceIdentity?,
-  sessionId, target,
+  sessionId,
+  target: { rowId: number, entityId: string },
   baseRevision, baseLogEpoch
 }]
+→ {
+  files, additions, deletions, state?: "active"|"reverted",
+  items: [{ path, additions, deletions, discontinuous?,
+            writeCount, toolNames: string[],
+            patches: [{ oldStart, oldLines, newStart, newLines,
+                        lines: string[] }] }]
+}
 ```
 
 #### conversationFileRewindPreviewV4

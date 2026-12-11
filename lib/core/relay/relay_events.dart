@@ -511,6 +511,80 @@ class V4TurnFileChanges {
       );
 }
 
+/// conversationFileChangesV4 结果中的单个文件变更
+/// (官方 zcode-protocol-v4 transport schema 实证):
+/// {path, additions, deletions, discontinuous?, writeCount, toolNames,
+///  patches: [{oldStart, oldLines, newStart, newLines, lines[]}]}
+class V4DiffHunk {
+  final int oldStart;
+  final int oldLines;
+  final int newStart;
+  final int newLines;
+  final List<String> lines;
+
+  const V4DiffHunk({
+    this.oldStart = 0,
+    this.oldLines = 0,
+    this.newStart = 0,
+    this.newLines = 0,
+    this.lines = const [],
+  });
+
+  factory V4DiffHunk.fromJson(Map<String, dynamic> j) => V4DiffHunk(
+    oldStart: (j['oldStart'] as num?)?.toInt() ?? 0,
+    oldLines: (j['oldLines'] as num?)?.toInt() ?? 0,
+    newStart: (j['newStart'] as num?)?.toInt() ?? 0,
+    newLines: (j['newLines'] as num?)?.toInt() ?? 0,
+    lines: (j['lines'] as List<dynamic>? ?? [])
+        .map((e) => e.toString())
+        .toList(),
+  );
+}
+
+class V4FileChangeItem {
+  final String path;
+  final int additions;
+  final int deletions;
+  final int writeCount;
+  final List<String> toolNames;
+  final List<V4DiffHunk> patches;
+
+  const V4FileChangeItem({
+    required this.path,
+    this.additions = 0,
+    this.deletions = 0,
+    this.writeCount = 0,
+    this.toolNames = const [],
+    this.patches = const [],
+  });
+
+  factory V4FileChangeItem.fromJson(Map<String, dynamic> j) =>
+      V4FileChangeItem(
+        path: j['path'] as String? ?? '',
+        additions: (j['additions'] as num?)?.toInt() ?? 0,
+        deletions: (j['deletions'] as num?)?.toInt() ?? 0,
+        writeCount: (j['writeCount'] as num?)?.toInt() ?? 0,
+        toolNames: (j['toolNames'] as List<dynamic>? ?? [])
+            .map((e) => e.toString())
+            .toList(),
+        patches: (j['patches'] as List<dynamic>? ?? [])
+            .whereType<Map>()
+            .map((e) => V4DiffHunk.fromJson(Map<String, dynamic>.from(e)))
+            .toList(),
+      );
+
+  /// 从 conversationFileChangesV4 结果 Map 解析 items (容错: 形状不对返回空)
+  static List<V4FileChangeItem> listFromResult(Map<String, dynamic> result) {
+    final items = result['items'];
+    if (items is! List) return const [];
+    return items
+        .whereType<Map>()
+        .map((e) => V4FileChangeItem.fromJson(Map<String, dynamic>.from(e)))
+        .where((e) => e.path.isNotEmpty)
+        .toList();
+  }
+}
+
 /// 轮次头 — 每个对话轮一条, 携带本轮的工作时长与文件变更。
 ///
 /// 工作时长 (桌面端 asar 逆向, hyt/byt 函数):
@@ -519,6 +593,9 @@ class V4TurnFileChanges {
 ///   运行中用 now - startedAt 实时跳动。
 ///   state: running | completedSuccess | completedInterrupted | failed
 class V4TurnHeaderRow extends V4Row {
+  /// 行实体 ID (conversationFileChangesV4 的 target.entityId 取此值,
+  /// 官方 UI 同款: target = {rowId: header.rowId, entityId: header.entityId})
+  final String? entityId;
   final String origin;
   final String executionKind;
   final String state;
@@ -539,6 +616,7 @@ class V4TurnHeaderRow extends V4Row {
     required super.rowId,
     super.turnId,
     super.revision,
+    this.entityId,
     this.origin = 'userInput',
     this.executionKind = 'agent',
     this.state = 'running',
@@ -552,6 +630,7 @@ class V4TurnHeaderRow extends V4Row {
     rowId: (j['rowId'] as num?)?.toInt() ?? 0,
     turnId: j['turnId'] as String? ?? '',
     revision: (j['revision'] as num?)?.toInt() ?? 0,
+    entityId: j['entityId'] as String?,
     origin: j['origin'] as String? ?? 'userInput',
     executionKind: j['executionKind'] as String? ?? 'agent',
     state: j['state'] as String? ?? 'running',
@@ -587,6 +666,8 @@ class V4TurnHeaderRow extends V4Row {
   Map<String, dynamic> toJson() => {
     'kind': 'turnHeader',
     'rowId': rowId,
+    'turnId': turnId,
+    if (entityId != null) 'entityId': entityId,
     'origin': origin,
     'executionKind': executionKind,
     'state': state,

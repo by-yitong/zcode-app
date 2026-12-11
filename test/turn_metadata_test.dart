@@ -58,6 +58,59 @@ void main() {
     });
   });
 
+  group('文件变更详情 (conversationFileChangesV4)', () {
+    test('turnHeader entityId 解析 (target 定位)', () {
+      final row = V4TurnHeaderRow.fromJson({
+        'kind': 'turnHeader',
+        'rowId': 7,
+        'turnId': 't7',
+        'entityId': 'header-entity-7',
+        'state': 'completedSuccess',
+        'fileChanges': {'additions': 0, 'deletions': 4680, 'files': 6},
+      });
+      expect(row.entityId, 'header-entity-7');
+      expect(row.toJson()['entityId'], 'header-entity-7');
+    });
+
+    test('结果 items 解析: 清单 + patches', () {
+      final items = V4FileChangeItem.listFromResult({
+        'files': 2,
+        'additions': 3,
+        'deletions': 4680,
+        'items': [
+          {
+            'path': 'src/game.js',
+            'additions': 3,
+            'deletions': 10,
+            'writeCount': 2,
+            'toolNames': ['Bash'],
+            'patches': [
+              {
+                'oldStart': 1,
+                'oldLines': 2,
+                'newStart': 1,
+                'newLines': 3,
+                'lines': [' ctx', '-old', '+new', '+more'],
+              },
+            ],
+          },
+          {'path': '', 'additions': 0, 'deletions': 1},
+          'garbage',
+        ],
+      });
+      expect(items.length, 1);
+      expect(items.single.path, 'src/game.js');
+      expect(items.single.deletions, 10);
+      expect(items.single.patches.single.lines.length, 4);
+      expect(items.single.patches.single.oldStart, 1);
+    });
+
+    test('结果形状不对返回空清单', () {
+      expect(V4FileChangeItem.listFromResult({}), isEmpty);
+      expect(V4FileChangeItem.listFromResult({'items': 'x'}), isEmpty);
+    });
+  });
+
   group('进行中状态判定 (V4 状态兼容)', () {
     test('inputStreaming / pendingApproval 都算进行中, 过程不收起', () {
       const streaming = ToolActivity(

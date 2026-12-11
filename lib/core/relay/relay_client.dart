@@ -2050,11 +2050,18 @@ class RelayClient {
     return {'raw': resp.body};
   }
 
-  /// V4 获取文件变更
+  /// V4 获取文件变更 (某轮的变更文件清单 + diff patches)
+  ///
+  /// target = 该轮 turnHeader 行的 {rowId, entityId} (官方 UI 同款,
+  /// zcode-protocol-v4 transport schema 实证)。之前漏传 target,
+  /// 且 UI 侧从未调用 — 文件变更只能靠工具活动刮取, bash 改的文件
+  /// 刮不到, 点开是空的。
   Future<Map<String, dynamic>> conversationFileChangesV4({
     required String workspacePath,
     required String sessionId,
     String? workspaceIdentity,
+    required int targetRowId,
+    required String targetEntityId,
     required int baseRevision,
     required String baseLogEpoch,
   }) async {
@@ -2063,6 +2070,7 @@ class RelayClient {
         'workspacePath': workspacePath,
         if (workspaceIdentity != null) 'workspaceIdentity': workspaceIdentity,
         'sessionId': sessionId,
+        'target': {'rowId': targetRowId, 'entityId': targetEntityId},
         'baseRevision': baseRevision,
         'baseLogEpoch': baseLogEpoch,
       },

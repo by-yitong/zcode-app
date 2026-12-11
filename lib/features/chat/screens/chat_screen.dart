@@ -694,6 +694,13 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               ref.read(chatProvider(widget.chatRef).notifier).rewindLastTurn(),
           // ★ 工作区路径 (markdown 文件链接 / 变更文件条目 → 预览页)
           workspacePath: widget.workspacePath,
+          // 文件变更详情 (摘要卡展开时按 turnHeader target 拉清单+diff)
+          fileChangesLoader: (rowId, entityId) => ref
+              .read(chatProvider(widget.chatRef).notifier)
+              .fetchFileChanges(
+                targetRowId: rowId,
+                targetEntityId: entityId,
+              ),
         ),
       ],
     );
