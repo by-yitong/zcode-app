@@ -33,8 +33,12 @@ class AppRoutes {
   static const String devicePicker = '/device-picker';
 }
 
+/// 根 Navigator (启动自动检查更新等全局弹窗用)
+final rootNavigatorKey = GlobalKey<NavigatorState>();
+
 /// GoRouter 配置
 final goRouterProvider = GoRouter(
+  navigatorKey: rootNavigatorKey,
   initialLocation: AppRoutes.splash,
   routes: [
     GoRoute(
@@ -167,9 +171,7 @@ class _HomeRedirectScreenState extends ConsumerState<HomeRedirectScreen> {
           '${AppRoutes.chat}?workspace=${Uri.encodeComponent(entry.workspaceKey)}',
         );
       } else {
-        setState(
-          () => _error = '电脑端没有打开的工作区。请在电脑端 ZCode 打开一个项目或对话，然后重试',
-        );
+        setState(() => _error = '电脑端没有打开的工作区。请在电脑端 ZCode 打开一个项目或对话，然后重试');
       }
     } catch (e) {
       appLog.w('[Home] 工作区加载失败: $e');
@@ -207,7 +209,9 @@ class _HomeRedirectScreenState extends ConsumerState<HomeRedirectScreen> {
             : LayoutBuilder(
                 builder: (context, constraints) => SingleChildScrollView(
                   child: ConstrainedBox(
-                    constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                    constraints: BoxConstraints(
+                      minHeight: constraints.maxHeight,
+                    ),
                     child: Center(
                       child: Padding(
                         padding: const EdgeInsets.only(top: AppSpacing.xxxl),
@@ -224,7 +228,8 @@ class _HomeRedirectScreenState extends ConsumerState<HomeRedirectScreen> {
                             ),
                             // 换一台电脑再试: 保留账号与登录态
                             TextButton(
-                              onPressed: () => context.go(AppRoutes.devicePicker),
+                              onPressed: () =>
+                                  context.go(AppRoutes.devicePicker),
                               child: const Text('切换设备'),
                             ),
                           ],

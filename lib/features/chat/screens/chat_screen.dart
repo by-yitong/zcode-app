@@ -26,7 +26,6 @@ import '../../../providers/pip_providers.dart';
 import '../../../shared/theme/app_design_tokens.dart';
 import '../../../shared/theme/app_router.dart';
 import '../../../shared/widgets/code_highlight.dart';
-import '../../../shared/widgets/update_dialog.dart';
 import '../../../shared/widgets/app_empty_state.dart';
 import '../../../shared/widgets/app_section_header.dart';
 import '../../search/screens/search_screen.dart';
@@ -48,7 +47,8 @@ import '../widgets/history_drawer.dart';
 import '../../../shared/widgets/reveal_drawer.dart';
 import '../../git/screens/git_screen.dart';
 import '../../files/screens/file_tree_screen.dart';
-import '../../../providers/git_provider.dart' show GitRef, gitAvailabilityProvider;
+import '../../../providers/git_provider.dart'
+    show GitRef, gitAvailabilityProvider;
 import '../../../providers/file_tree_provider.dart';
 
 /// AI 对话页 — 核心交互界面 (实测对接 2026-06-15)
@@ -82,27 +82,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// 上次按返回键时间 — 「再按一次退出应用」防误触
   DateTime? _lastBackAt;
-
-  /// 本次进程只自动检查一次更新
-  bool _updateChecked = false;
-
-  /// 启动自动检查更新 (24h 节流 + 已忽略版本不再弹)
-  void _maybeCheckUpdate() {
-    if (_updateChecked) return;
-    _updateChecked = true;
-    WidgetsBinding.instance.addPostFrameCallback((_) async {
-      try {
-        if (!await UpdateService.shouldAutoCheck()) return;
-        await UpdateService.markChecked();
-        final info = await UpdateService.check();
-        if (info == null) return;
-        if (await UpdateService.isDismissed(info.tag)) return;
-        if (!mounted) return;
-        final dismissed = await showUpdateDialog(context, info);
-        if (dismissed) await UpdateService.dismiss(info.tag);
-      } catch (_) {}
-    });
-  }
 
   /// 打开搜索页 (抽屉已自行关闭)
   void _openSearchFromDrawer() {
@@ -156,9 +135,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         : AppColors.lightSurface;
     // 会话列表实时同步 (sessions-index 订阅, 根页面常驻)
     ref.watch(sessionsIndexSyncProvider);
-    // 启动自动检查更新 (一次)
-    _maybeCheckUpdate();
-
     // taskId 可空: null = 新会话 (首发消息时创建)
     final chatRef = ChatRef(
       taskId: widget.taskId,
@@ -448,9 +424,9 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
   Future<void> _openPipOverlay() async {
     if (!Platform.isAndroid) return;
     final pip = ref.read(pipServiceProvider);
-    final result = await ref.read(
-      pipOpenOverlayProvider,
-    )(pinTaskId: widget.chatRef.taskId);
+    final result = await ref.read(pipOpenOverlayProvider)(
+      pinTaskId: widget.chatRef.taskId,
+    );
     switch (result) {
       case PipOpenResult.permissionDenied:
         appLog.d('[Pip] 无悬浮窗权限 → 跳系统设置');
@@ -697,10 +673,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
           // 文件变更详情 (摘要卡展开时按 turnHeader target 拉清单+diff)
           fileChangesLoader: (rowId, entityId) => ref
               .read(chatProvider(widget.chatRef).notifier)
-              .fetchFileChanges(
-                targetRowId: rowId,
-                targetEntityId: entityId,
-              ),
+              .fetchFileChanges(targetRowId: rowId, targetEntityId: entityId),
         ),
       ],
     );
@@ -897,26 +870,27 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
         // Git 工具全屏页 (查看更改/分支/历史/提交/推送)
         // Git 工具入口: 对齐网页端「顶部 Git 操作入口可用性」— 非 git 项目
         // (git 不可用/不在仓库内) 不显示胶囊; 探测中/失败也隐藏 (null)。
-        onOpenGit: ref
-            .watch(gitAvailabilityProvider(widget.workspacePath))
-            .valueOrNull !=
-            true
-        ? null
-        : () {
-          // 推页前清焦点: 避免返回时残留焦点导致键盘自动弹起
-          FocusManager.instance.primaryFocus?.unfocus();
-          Navigator.push(
-            context,
-            MaterialPageRoute<void>(
-              builder: (_) => GitScreen(
-                gitRef: GitRef(
-                  workspacePath: widget.workspacePath,
-                  workspaceIdentity: widget.chatRef.workspaceIdentity,
-                ),
-              ),
-            ),
-          );
-        },
+        onOpenGit:
+            ref
+                    .watch(gitAvailabilityProvider(widget.workspacePath))
+                    .valueOrNull !=
+                true
+            ? null
+            : () {
+                // 推页前清焦点: 避免返回时残留焦点导致键盘自动弹起
+                FocusManager.instance.primaryFocus?.unfocus();
+                Navigator.push(
+                  context,
+                  MaterialPageRoute<void>(
+                    builder: (_) => GitScreen(
+                      gitRef: GitRef(
+                        workspacePath: widget.workspacePath,
+                        workspaceIdentity: widget.chatRef.workspaceIdentity,
+                      ),
+                    ),
+                  ),
+                );
+              },
         onOpenSettings: () => context.push(AppRoutes.settings),
       ),
       // 内容可穿过顶部: 无占位块, 消息列表从 y=0 起滚, 从三枚胶囊的空隙
@@ -934,132 +908,135 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                       connState == RelayConnectionState.ready) {
                     return const SizedBox.shrink();
                   }
-              // error 状态仅在 RelayClient 重连重试次数耗尽后出现
-              // → 极可能是 Cookie (acw_tc 30min 过期) 失效, 给出重新登录入口。
-              if (connState == RelayConnectionState.error) {
-                return Padding(
-                  padding: EdgeInsets.only(
-                    top: topInset + 6,
-                    left: 12,
-                    right: 12,
-                  ),
-                  child: Container(
-                    width: double.infinity,
-                    padding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 8,
-                    ),
-                    decoration: BoxDecoration(
-                      color: Colors.red.withValues(alpha: 0.15),
-                      borderRadius: BorderRadius.circular(16),
-                    ),
-                    child: Row(
-                      children: [
-                        const Icon(
-                          Icons.cookie_outlined,
-                          size: 14,
-                          color: Colors.red,
+                  // error 状态仅在 RelayClient 重连重试次数耗尽后出现
+                  // → 极可能是 Cookie (acw_tc 30min 过期) 失效, 给出重新登录入口。
+                  if (connState == RelayConnectionState.error) {
+                    return Padding(
+                      padding: EdgeInsets.only(
+                        top: topInset + 6,
+                        left: 12,
+                        right: 12,
+                      ),
+                      child: Container(
+                        width: double.infinity,
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 14,
+                          vertical: 8,
                         ),
-                        const SizedBox(width: 6),
-                        const Expanded(
-                          child: Text(
-                            'Cookie 可能已过期',
-                            style: TextStyle(
-                              fontSize: AppTextSizes.label,
+                        decoration: BoxDecoration(
+                          color: Colors.red.withValues(alpha: 0.15),
+                          borderRadius: BorderRadius.circular(16),
+                        ),
+                        child: Row(
+                          children: [
+                            const Icon(
+                              Icons.cookie_outlined,
+                              size: 14,
                               color: Colors.red,
                             ),
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        TextButton.icon(
-                          onPressed: () => context.go(AppRoutes.login),
-                          icon: const Icon(Icons.refresh, size: 14),
-                          label: const Text('重新连接'),
-                          style: TextButton.styleFrom(
-                            foregroundColor: Colors.red,
-                            visualDensity: VisualDensity.compact,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            minimumSize: const Size(0, 28),
-                            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                );
-              }
-              final info = switch (connState) {
-                RelayConnectionState.reconnecting => (
-                  Icons.wifi_off,
-                  Colors.orange,
-                  '正在重连...',
-                ),
-                RelayConnectionState.connecting ||
-                RelayConnectionState.connected => (
-                  Icons.wifi_find,
-                  Colors.orange,
-                  '连接中...',
-                ),
-                RelayConnectionState.disconnected => (
-                  Icons.cloud_off,
-                  Colors.red,
-                  '已断开',
-                ),
-                _ => (Icons.hourglass_empty, Colors.grey, ''),
-              };
-              return Padding(
-                padding: EdgeInsets.only(
-                  top: topInset + 6,
-                  left: 12,
-                  right: 12,
-                ),
-                child: Container(
-                  width: double.infinity,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 8,
-                  ),
-                  decoration: BoxDecoration(
-                    color: info.$2.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(16),
-                  ),
-                  child: Row(
-                    children: [
-                      Icon(info.$1, size: 14, color: info.$2),
-                      const SizedBox(width: 6),
-                      Text(
-                        info.$3,
-                        style: TextStyle(
-                          fontSize: AppTextSizes.label,
-                          color: info.$2,
+                            const SizedBox(width: 6),
+                            const Expanded(
+                              child: Text(
+                                'Cookie 可能已过期',
+                                style: TextStyle(
+                                  fontSize: AppTextSizes.label,
+                                  color: Colors.red,
+                                ),
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            TextButton.icon(
+                              onPressed: () => context.go(AppRoutes.login),
+                              icon: const Icon(Icons.refresh, size: 14),
+                              label: const Text('重新连接'),
+                              style: TextButton.styleFrom(
+                                foregroundColor: Colors.red,
+                                visualDensity: VisualDensity.compact,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                minimumSize: const Size(0, 28),
+                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                              ),
+                            ),
+                          ],
                         ),
                       ),
-                      // 重连中不用等到重试耗尽: 直接给手动入口,
-                      // 点一下立即强制重连 (revive 会重置退避计时)。
-                      if (connState == RelayConnectionState.reconnecting) ...[
-                        const Spacer(),
-                        TextButton(
-                          onPressed: () =>
-                              ref.read(relayClientProvider)?.revive(),
-                          style: TextButton.styleFrom(
-                            foregroundColor: info.$2,
-                            padding: const EdgeInsets.symmetric(horizontal: 8),
-                            visualDensity: VisualDensity.compact,
+                    );
+                  }
+                  final info = switch (connState) {
+                    RelayConnectionState.reconnecting => (
+                      Icons.wifi_off,
+                      Colors.orange,
+                      '正在重连...',
+                    ),
+                    RelayConnectionState.connecting ||
+                    RelayConnectionState.connected => (
+                      Icons.wifi_find,
+                      Colors.orange,
+                      '连接中...',
+                    ),
+                    RelayConnectionState.disconnected => (
+                      Icons.cloud_off,
+                      Colors.red,
+                      '已断开',
+                    ),
+                    _ => (Icons.hourglass_empty, Colors.grey, ''),
+                  };
+                  return Padding(
+                    padding: EdgeInsets.only(
+                      top: topInset + 6,
+                      left: 12,
+                      right: 12,
+                    ),
+                    child: Container(
+                      width: double.infinity,
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: info.$2.withValues(alpha: 0.15),
+                        borderRadius: BorderRadius.circular(16),
+                      ),
+                      child: Row(
+                        children: [
+                          Icon(info.$1, size: 14, color: info.$2),
+                          const SizedBox(width: 6),
+                          Text(
+                            info.$3,
+                            style: TextStyle(
+                              fontSize: AppTextSizes.label,
+                              color: info.$2,
+                            ),
                           ),
-                          child: const Text('重新连接'),
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
-              );
-            },
-          ),
+                          // 重连中不用等到重试耗尽: 直接给手动入口,
+                          // 点一下立即强制重连 (revive 会重置退避计时)。
+                          if (connState ==
+                              RelayConnectionState.reconnecting) ...[
+                            const Spacer(),
+                            TextButton(
+                              onPressed: () =>
+                                  ref.read(relayClientProvider)?.revive(),
+                              style: TextButton.styleFrom(
+                                foregroundColor: info.$2,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 8,
+                                ),
+                                visualDensity: VisualDensity.compact,
+                              ),
+                              child: const Text('重新连接'),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  );
+                },
+              ),
               if (state.error != null)
                 Padding(
-                  padding: EdgeInsets.only(
-                    top: topInset + 6,
-                  ),
+                  padding: EdgeInsets.only(top: topInset + 6),
                   child: ErrorBanner(
                     message: state.error!,
                     theme: theme,
@@ -1071,9 +1048,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               // plan 提议批准卡 (AI 调 ExitPlanMode, 等用户批准/拒绝)
               if (state.pendingPlan != null)
                 Padding(
-                  padding: EdgeInsets.only(
-                    top: topInset + 6,
-                  ),
+                  padding: EdgeInsets.only(top: topInset + 6),
                   child: PlanApprovalCard(
                     planText: state.pendingPlan!,
                     theme: theme,
@@ -1089,241 +1064,248 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                     },
                   ),
                 ),
-          // 工具执行前确认 → 列表尾部内联审批卡 (聊天上下文全程可见, 不再模态遮挡)
-          Expanded(
-            child: Stack(
-              children: [
-                // 底层: 骨架屏 / 空状态 / 消息列表
-                state.isLoadingHistory && state.messages.isEmpty
-                    ? _ChatSkeleton(theme: theme, topInset: topInset)
-                    : state.messages.isEmpty
-                    ? _buildWorkspaceHome(theme)
-                    : Stack(
-                        children: [
-                          // 已有缓存内容时的同步指示条 (断连恢复/刷新中)
-                          if (state.isLoadingHistory)
-                            Positioned(
-                              top: topBannerShown ? 0 : topInset,
-                              left: 0,
-                              right: 0,
-                              child: LinearProgressIndicator(
-                                minHeight: 2,
-                                backgroundColor: Colors.transparent,
-                              ),
-                            ),
-                          NotificationListener<ScrollMetricsNotification>(
-                            onNotification: _handleMetricsChanged,
-                            child: Listener(
-                              // 手指按下期间不做贴底跟随 (jumpTo 会打断手势)
-                              onPointerDown: (_) => _pointerArmed++,
-                              onPointerUp: (_) => _pointerArmed =
-                                  _pointerArmed > 0 ? _pointerArmed - 1 : 0,
-                              onPointerCancel: (_) => _pointerArmed =
-                                  _pointerArmed > 0 ? _pointerArmed - 1 : 0,
-                              child: CustomScrollView(
-                                controller: _scrollController,
-                                // ★ center 锚定双 sliver (见字段组注释):
-                                // reverse 下 sliver 顺序 视觉底帽 → live 块 →
-                                // center(older 块) → 视觉顶帽。live 增长向负向
-                                // (视觉下方) 扩展坐标, older 翻页向正向扩展 —
-                                // 已有内容坐标永不变化, 上翻阅读时流式输出零位移;
-                                // 贴底跟随由 metrics 通知 jumpTo min。
-                                reverse: true,
-                                center: _centerSliverKey,
-                                slivers: [
-                                  // 视觉最底留白 (负向末端)
-                                  const SliverToBoxAdapter(
-                                    child: SizedBox(height: AppSpacing.sm),
+              // 工具执行前确认 → 列表尾部内联审批卡 (聊天上下文全程可见, 不再模态遮挡)
+              Expanded(
+                child: Stack(
+                  children: [
+                    // 底层: 骨架屏 / 空状态 / 消息列表
+                    state.isLoadingHistory && state.messages.isEmpty
+                        ? _ChatSkeleton(theme: theme, topInset: topInset)
+                        : state.messages.isEmpty
+                        ? _buildWorkspaceHome(theme)
+                        : Stack(
+                            children: [
+                              // 已有缓存内容时的同步指示条 (断连恢复/刷新中)
+                              if (state.isLoadingHistory)
+                                Positioned(
+                                  top: topBannerShown ? 0 : topInset,
+                                  left: 0,
+                                  right: 0,
+                                  child: LinearProgressIndicator(
+                                    minHeight: 2,
+                                    backgroundColor: Colors.transparent,
                                   ),
-                                  // live 块: index 0 = 边界消息 (块顶, 紧邻锚点),
-                                  // 递增到最新消息, 审批卡在块尾 (视觉最底)
-                                  SliverPadding(
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                    ),
-                                    sliver: SliverList(
-                                      delegate: SliverChildBuilderDelegate(
-                                        (context, index) {
-                                          final liveCount =
-                                              state.messages.length - bEnd;
-                                          if (index < liveCount) {
-                                            final msgIndex = bEnd + index;
-                                            final msg =
-                                                state.messages[msgIndex];
-                                            return KeyedSubtree(
-                                              key: ValueKey(msg.id),
-                                              child: _buildMessageItem(
-                                                state,
-                                                msgIndex,
-                                                theme,
-                                                lastUserIndex,
-                                              ),
-                                            );
-                                          }
-                                          final perm =
-                                              nonPlanPerms[index - liveCount];
-                                          return KeyedSubtree(
-                                            key: ValueKey('perm_${perm.id}'),
-                                            child: ApprovalCard(
-                                              perm: perm,
-                                              theme: theme,
-                                              onAnswer: (optionId, decision) =>
-                                                  ref
-                                                      .read(
-                                                        chatProvider(
-                                                          widget.chatRef,
-                                                        ).notifier,
-                                                      )
-                                                      .answerPermission(
-                                                        perm.id,
+                                ),
+                              NotificationListener<ScrollMetricsNotification>(
+                                onNotification: _handleMetricsChanged,
+                                child: Listener(
+                                  // 手指按下期间不做贴底跟随 (jumpTo 会打断手势)
+                                  onPointerDown: (_) => _pointerArmed++,
+                                  onPointerUp: (_) => _pointerArmed =
+                                      _pointerArmed > 0 ? _pointerArmed - 1 : 0,
+                                  onPointerCancel: (_) => _pointerArmed =
+                                      _pointerArmed > 0 ? _pointerArmed - 1 : 0,
+                                  child: CustomScrollView(
+                                    controller: _scrollController,
+                                    // ★ center 锚定双 sliver (见字段组注释):
+                                    // reverse 下 sliver 顺序 视觉底帽 → live 块 →
+                                    // center(older 块) → 视觉顶帽。live 增长向负向
+                                    // (视觉下方) 扩展坐标, older 翻页向正向扩展 —
+                                    // 已有内容坐标永不变化, 上翻阅读时流式输出零位移;
+                                    // 贴底跟随由 metrics 通知 jumpTo min。
+                                    reverse: true,
+                                    center: _centerSliverKey,
+                                    slivers: [
+                                      // 视觉最底留白 (负向末端)
+                                      const SliverToBoxAdapter(
+                                        child: SizedBox(height: AppSpacing.sm),
+                                      ),
+                                      // live 块: index 0 = 边界消息 (块顶, 紧邻锚点),
+                                      // 递增到最新消息, 审批卡在块尾 (视觉最底)
+                                      SliverPadding(
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        sliver: SliverList(
+                                          delegate: SliverChildBuilderDelegate(
+                                            (context, index) {
+                                              final liveCount =
+                                                  state.messages.length - bEnd;
+                                              if (index < liveCount) {
+                                                final msgIndex = bEnd + index;
+                                                final msg =
+                                                    state.messages[msgIndex];
+                                                return KeyedSubtree(
+                                                  key: ValueKey(msg.id),
+                                                  child: _buildMessageItem(
+                                                    state,
+                                                    msgIndex,
+                                                    theme,
+                                                    lastUserIndex,
+                                                  ),
+                                                );
+                                              }
+                                              final perm =
+                                                  nonPlanPerms[index -
+                                                      liveCount];
+                                              return KeyedSubtree(
+                                                key: ValueKey(
+                                                  'perm_${perm.id}',
+                                                ),
+                                                child: ApprovalCard(
+                                                  perm: perm,
+                                                  theme: theme,
+                                                  onAnswer:
+                                                      (
                                                         optionId,
                                                         decision,
-                                                        permOptions:
-                                                            perm.options,
-                                                        permTraceId:
-                                                            perm.traceId,
-                                                      ),
-                                            ),
-                                          );
-                                        },
-                                        childCount:
-                                            state.messages.length -
-                                            bEnd +
-                                            nonPlanPerms.length,
-                                        addAutomaticKeepAlives: false,
+                                                      ) => ref
+                                                          .read(
+                                                            chatProvider(
+                                                              widget.chatRef,
+                                                            ).notifier,
+                                                          )
+                                                          .answerPermission(
+                                                            perm.id,
+                                                            optionId,
+                                                            decision,
+                                                            permOptions:
+                                                                perm.options,
+                                                            permTraceId:
+                                                                perm.traceId,
+                                                          ),
+                                                ),
+                                              );
+                                            },
+                                            childCount:
+                                                state.messages.length -
+                                                bEnd +
+                                                nonPlanPerms.length,
+                                            addAutomaticKeepAlives: false,
+                                          ),
+                                        ),
                                       ),
-                                    ),
-                                  ),
-                                  // older 块 = center: index 0 = 最新的老消息
-                                  // (紧邻锚点), 递增到最旧; 翻页在尾部追加
-                                  SliverPadding(
-                                    key: _centerSliverKey,
-                                    padding: const EdgeInsets.symmetric(
-                                      horizontal: 12,
-                                    ),
-                                    sliver: SliverList(
-                                      delegate: SliverChildBuilderDelegate(
-                                        (context, index) {
-                                          final msgIndex = bEnd - 1 - index;
-                                          final msg = state.messages[msgIndex];
-                                          return KeyedSubtree(
-                                            key: ValueKey(msg.id),
-                                            child: _buildMessageItem(
-                                              state,
-                                              msgIndex,
-                                              theme,
-                                              lastUserIndex,
-                                            ),
-                                          );
-                                        },
-                                        childCount: bEnd,
-                                        addAutomaticKeepAlives: false,
+                                      // older 块 = center: index 0 = 最新的老消息
+                                      // (紧邻锚点), 递增到最旧; 翻页在尾部追加
+                                      SliverPadding(
+                                        key: _centerSliverKey,
+                                        padding: const EdgeInsets.symmetric(
+                                          horizontal: 12,
+                                        ),
+                                        sliver: SliverList(
+                                          delegate: SliverChildBuilderDelegate(
+                                            (context, index) {
+                                              final msgIndex = bEnd - 1 - index;
+                                              final msg =
+                                                  state.messages[msgIndex];
+                                              return KeyedSubtree(
+                                                key: ValueKey(msg.id),
+                                                child: _buildMessageItem(
+                                                  state,
+                                                  msgIndex,
+                                                  theme,
+                                                  lastUserIndex,
+                                                ),
+                                              );
+                                            },
+                                            childCount: bEnd,
+                                            addAutomaticKeepAlives: false,
+                                          ),
+                                        ),
                                       ),
-                                    ),
+                                      // 视觉最顶留白 (正向末端) — 加高到胶囊栏下,
+                                      // 翻到最旧消息时第一条不被悬浮头部遮挡
+                                      SliverToBoxAdapter(
+                                        child: SizedBox(
+                                          height: AppSpacing.sm + topInset,
+                                        ),
+                                      ),
+                                    ],
                                   ),
-                                  // 视觉最顶留白 (正向末端) — 加高到胶囊栏下,
-                                  // 翻到最旧消息时第一条不被悬浮头部遮挡
-                                  SliverToBoxAdapter(
-                                    child: SizedBox(
-                                      height: AppSpacing.sm + topInset,
-                                    ),
-                                  ),
-                                ],
+                                ),
                               ),
-                            ),
+                              // 滚动到底部悬浮按钮: 不在底部时显示
+                              if (!_isAtBottom)
+                                Positioned(
+                                  bottom: AppSpacing.sm,
+                                  right: 12,
+                                  child: ScrollToBottomButton(
+                                    onPressed: _scrollToBottom,
+                                    hasNewContent: state.isResponding,
+                                  ),
+                                ),
+                            ],
                           ),
-                          // 滚动到底部悬浮按钮: 不在底部时显示
-                          if (!_isAtBottom)
-                            Positioned(
-                              bottom: AppSpacing.sm,
-                              right: 12,
-                              child: ScrollToBottomButton(
-                                onPressed: _scrollToBottom,
-                                hasNewContent: state.isResponding,
-                              ),
-                            ),
-                        ],
+                    // 浮动: Todo 计划面板 (叠加在消息列表上方, 展开/收起不影响列表滚动)
+                    // 内容可穿过顶部: 面板下移到胶囊栏之下
+                    if (state.plan.isNotEmpty)
+                      Positioned(
+                        top: topBannerShown ? 8 : topInset + 6,
+                        left: 0,
+                        right: 0,
+                        child: PlanList(
+                          plan: state.plan,
+                          theme: theme,
+                          isResponding: state.isResponding,
+                        ),
                       ),
-                // 浮动: Todo 计划面板 (叠加在消息列表上方, 展开/收起不影响列表滚动)
-                // 内容可穿过顶部: 面板下移到胶囊栏之下
-                if (state.plan.isNotEmpty)
-                  Positioned(
-                    top: topBannerShown ? 8 : topInset + 6,
-                    left: 0,
-                    right: 0,
-                    child: PlanList(
-                      plan: state.plan,
-                      theme: theme,
-                      isResponding: state.isResponding,
+                  ],
+                ),
+              ),
+              // 待确认提示条: 用户滚走后仍固定可见, 点击定位回审批卡
+              if (nonPlanPerms.isNotEmpty)
+                PendingApprovalBar(
+                  count: nonPlanPerms.length,
+                  onTap: _scrollToBottom,
+                ),
+              // AI 提问提示条: 挂起时常驻输入栏上方, 点击弹出答题弹窗
+              if (state.pendingQuestion != null)
+                QuestionPendingBar(onTap: () => _openQuestionSheet(theme)),
+              // 后台运行指示条: 运行中子智能体 / 后台终端 >0 时常驻输入栏上方,
+              // 点击弹清单面板 (子智能体进详情, 后台终端可取消)
+              Builder(
+                builder: (context) {
+                  final runningSubs = runningSubagentsIn(state.messages);
+                  final bashWorks = state.backgroundWorks
+                      .where((w) => w.kind == 'bash' && w.status == 'running')
+                      .toList();
+                  if (runningSubs.isEmpty && bashWorks.isEmpty) {
+                    return const SizedBox.shrink();
+                  }
+                  // 胶囊自带入场动画, 常驻与消失由这里直接增删 (短内容, 无需 AnimatedSize)
+                  return Padding(
+                    padding: const EdgeInsets.only(
+                      bottom: AppSpacing.sm - 2,
+                      left: AppSpacing.md,
+                      right: AppSpacing.md,
                     ),
-                  ),
-              ],
-            ),
-          ),
-          // 待确认提示条: 用户滚走后仍固定可见, 点击定位回审批卡
-          if (nonPlanPerms.isNotEmpty)
-            PendingApprovalBar(
-              count: nonPlanPerms.length,
-              onTap: _scrollToBottom,
-            ),
-          // AI 提问提示条: 挂起时常驻输入栏上方, 点击弹出答题弹窗
-          if (state.pendingQuestion != null)
-            QuestionPendingBar(onTap: () => _openQuestionSheet(theme)),
-          // 后台运行指示条: 运行中子智能体 / 后台终端 >0 时常驻输入栏上方,
-          // 点击弹清单面板 (子智能体进详情, 后台终端可取消)
-          Builder(
-            builder: (context) {
-              final runningSubs = runningSubagentsIn(state.messages);
-              final bashWorks = state.backgroundWorks
-                  .where((w) => w.kind == 'bash' && w.status == 'running')
-                  .toList();
-              if (runningSubs.isEmpty && bashWorks.isEmpty) {
-                return const SizedBox.shrink();
-              }
-              // 胶囊自带入场动画, 常驻与消失由这里直接增删 (短内容, 无需 AnimatedSize)
-              return Padding(
-                padding: const EdgeInsets.only(
-                  bottom: AppSpacing.sm - 2,
-                  left: AppSpacing.md,
-                  right: AppSpacing.md,
-                ),
-                child: RunningWorkBar(
-                  subagentCount: runningSubs.length,
-                  bashCount: bashWorks.length,
-                  onTap: () => showRunningWorksSheet(
-                    context,
-                    theme: theme,
-                    subagents: runningSubs,
-                    bashWorks: bashWorks,
-                    onOpenSubagent: (part) {
-                      if (!mounted) return;
-                      // 先关清单弹窗, 再从该 SubagentPart 构建详情弹窗
-                      Navigator.of(context).pop();
-                      final nodes = buildExecutionNodes([part]);
-                      if (nodes.isEmpty) return;
-                      showExecutionDetail(
+                    child: RunningWorkBar(
+                      subagentCount: runningSubs.length,
+                      bashCount: bashWorks.length,
+                      onTap: () => showRunningWorksSheet(
                         context,
-                        nodes.first,
-                        theme,
-                        onLoadChildren: (childSessionId) => ref
+                        theme: theme,
+                        subagents: runningSubs,
+                        bashWorks: bashWorks,
+                        onOpenSubagent: (part) {
+                          if (!mounted) return;
+                          // 先关清单弹窗, 再从该 SubagentPart 构建详情弹窗
+                          Navigator.of(context).pop();
+                          final nodes = buildExecutionNodes([part]);
+                          if (nodes.isEmpty) return;
+                          showExecutionDetail(
+                            context,
+                            nodes.first,
+                            theme,
+                            onLoadChildren: (childSessionId) => ref
+                                .read(chatProvider(widget.chatRef).notifier)
+                                .loadSubagentChildren(childSessionId),
+                            onLiveRefresh: (childSessionId) => ref
+                                .read(chatProvider(widget.chatRef).notifier)
+                                .refreshSubagentDetail(childSessionId),
+                          );
+                        },
+                        onCancelBash: (work) => ref
                             .read(chatProvider(widget.chatRef).notifier)
-                            .loadSubagentChildren(childSessionId),
-                        onLiveRefresh: (childSessionId) => ref
-                            .read(chatProvider(widget.chatRef).notifier)
-                            .refreshSubagentDetail(childSessionId),
-                      );
-                    },
-                    onCancelBash: (work) => ref
-                        .read(chatProvider(widget.chatRef).notifier)
-                        .cancelBackgroundWork(work.workId),
-                  ),
-                ),
-              );
-            },
+                            .cancelBackgroundWork(work.workId),
+                      ),
+                    ),
+                  );
+                },
+              ),
+              _buildInputArea(theme),
+            ],
           ),
-          _buildInputArea(theme),
-        ],
-      ),
           // 顶部渐变: 穿过胶囊区的内容淡出到背景色 (IgnorePointer 放行点击)
           Positioned(
             top: 0,
@@ -1359,33 +1341,31 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     // (此 context 在 Scaffold 之上, padding.top 只有状态栏, 需 +胶囊栏)
     return Padding(
       padding: EdgeInsets.only(
-        top:
-            MediaQuery.of(context).padding.top +
-            ChatFloatingHeader.barHeight,
+        top: MediaQuery.of(context).padding.top + ChatFloatingHeader.barHeight,
       ),
       child: Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Text(
-            greeting,
-            textAlign: TextAlign.center,
-            style: theme.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w600,
-            ),
-          ),
-          if (sub != null) ...[
-            const SizedBox(height: AppSpacing.sm),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
             Text(
-              sub,
+              greeting,
               textAlign: TextAlign.center,
-              style: theme.textTheme.bodyMedium?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
+              style: theme.textTheme.titleLarge?.copyWith(
+                fontWeight: FontWeight.w600,
               ),
             ),
+            if (sub != null) ...[
+              const SizedBox(height: AppSpacing.sm),
+              Text(
+                sub,
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  color: theme.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ],
           ],
-        ],
-      ),
+        ),
       ),
     );
   }
@@ -1713,7 +1693,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
       context: context,
       constraints: BoxConstraints(
         maxWidth: 640,
-        minHeight: MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
+        minHeight:
+            MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
       ),
       showDragHandle: true,
       backgroundColor: Color.alphaBlend(
@@ -2092,7 +2073,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
       context: context,
       constraints: BoxConstraints(
         maxWidth: 640,
-        minHeight: MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
+        minHeight:
+            MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
       ),
       showDragHandle: true,
       backgroundColor: Color.alphaBlend(
@@ -2172,7 +2154,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
       context: context,
       constraints: BoxConstraints(
         maxWidth: 640,
-        minHeight: MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
+        minHeight:
+            MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
       ),
       showDragHandle: true,
       backgroundColor: Color.alphaBlend(
@@ -2263,7 +2246,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
       context: context,
       constraints: BoxConstraints(
         maxWidth: 640,
-        minHeight: MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
+        minHeight:
+            MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
       ),
       showDragHandle: true,
       backgroundColor: Color.alphaBlend(
@@ -2521,9 +2505,10 @@ class _ChatSkeletonState extends State<_ChatSkeleton>
         0,
       ),
       child: FadeTransition(
-        opacity: Tween<double>(begin: 0.45, end: 1).animate(
-          CurvedAnimation(parent: _pulse, curve: Curves.easeInOut),
-        ),
+        opacity: Tween<double>(
+          begin: 0.45,
+          end: 1,
+        ).animate(CurvedAnimation(parent: _pulse, curve: Curves.easeInOut)),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [

@@ -11,12 +11,14 @@ import 'core/logging/app_logger.dart';
 import 'core/notifications/notification_service.dart';
 import 'core/services/display_service.dart';
 import 'core/services/pip_service.dart';
+import 'core/services/update_service.dart';
 import 'data/models/workspace.dart';
 import 'providers/app_providers.dart';
 import 'providers/pip_providers.dart';
 import 'shared/theme/app_router.dart';
 import 'shared/theme/app_theme.dart';
 import 'shared/widgets/pip_overlay_card.dart';
+import 'shared/widgets/update_dialog.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -101,6 +103,27 @@ class _ZcodeAppState extends ConsumerState<ZcodeApp>
     ref.listenManual(pipMonitorProvider, (_, __) {
       ref.read(pipPushSchedulerProvider).schedule();
     });
+    // 启动自动检查更新: 每次冷启动都查 (不等进聊天页),
+    // 同一版本 24h 内只弹一次, 已忽略版本不再弹
+    WidgetsBinding.instance.addPostFrameCallback((_) => _checkUpdateOnLaunch());
+  }
+
+  Future<void> _checkUpdateOnLaunch() async {
+    try {
+      final (:info, :ok) = await UpdateService.checkDetailed();
+      if (!ok) return; // 检查失败不记节流, 下次启动重试
+      await UpdateService.markChecked();
+      if (info == null) return;
+      if (await UpdateService.isDismissed(info.tag)) return;
+      if (!await UpdateService.shouldPrompt(info.tag)) return;
+      final context = rootNavigatorKey.currentContext;
+      if (context == null || !context.mounted) return;
+      await UpdateService.markPrompted(info.tag);
+      final dismissed = await showUpdateDialog(context, info);
+      if (dismissed) await UpdateService.dismiss(info.tag);
+    } catch (e) {
+      appLog.d('[Update] 启动检查异常 (忽略): $e');
+    }
   }
 
   @override

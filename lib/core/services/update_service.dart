@@ -48,7 +48,11 @@ class UpdateService {
   }
 
   /// 检查新版本; 无新版本/失败返回 null (静默, 不打扰)
-  static Future<UpdateInfo?> check() async {
+  static Future<UpdateInfo?> check() async => (await checkDetailed()).info;
+
+  /// 检查新版本并区分「已是最新」与「检查失败」(手动检查要给用户准话;
+  /// 自动检查失败不记节流, 下次启动重试)
+  static Future<({UpdateInfo? info, bool ok})> checkDetailed() async {
     try {
       final local = await localVersion();
       final dio = Dio(
@@ -62,10 +66,12 @@ class UpdateService {
         options: Options(headers: {'Accept': 'application/vnd.github+json'}),
       );
       final data = resp.data;
-      if (data == null) return null;
+      if (data == null) return (info: null, ok: false);
       final tag = data['tag_name'] as String? ?? '';
       final version = tag.startsWith('v') ? tag.substring(1) : tag;
-      if (version.isEmpty || !_isNewer(version, local)) return null;
+      if (version.isEmpty || !_isNewer(version, local)) {
+        return (info: null, ok: true);
+      }
 
       var apkUrl = '', apkSize = 0;
       final assets = data['assets'] as List? ?? [];
@@ -76,19 +82,23 @@ class UpdateService {
           break;
         }
       }
-      if (apkUrl.isEmpty) return null;
-      return UpdateInfo(
-        tag: tag,
-        version: version,
-        notes: data['body'] as String? ?? '',
-        apkUrl: apkUrl,
-        htmlUrl:
-            data['html_url'] as String? ?? 'https://github.com/$repo/releases',
-        apkSize: apkSize,
+      if (apkUrl.isEmpty) return (info: null, ok: false);
+      return (
+        info: UpdateInfo(
+          tag: tag,
+          version: version,
+          notes: data['body'] as String? ?? '',
+          apkUrl: apkUrl,
+          htmlUrl:
+              data['html_url'] as String? ??
+              'https://github.com/$repo/releases',
+          apkSize: apkSize,
+        ),
+        ok: true,
       );
     } catch (e) {
       appLog.d('[Update] 检查失败 (网络/限流, 忽略): $e');
-      return null;
+      return (info: null, ok: false);
     }
   }
 
@@ -161,6 +171,28 @@ class UpdateService {
   static Future<void> dismiss(String tag) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyDismissed, tag);
+  }
+
+  static const _keyPromptTag = 'update_last_prompt_tag';
+  static const _keyPromptAt = 'update_last_prompt_at';
+
+  /// 自动弹窗节流: 同一版本 24h 内只弹一次 (点「稍后」明天再提醒;
+  /// 点「本次忽略」走 dismiss 永不再弹)。检查本身每次冷启动都跑。
+  static Future<bool> shouldPrompt(
+    String tag, {
+    Duration interval = const Duration(hours: 24),
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    if (prefs.getString(_keyPromptTag) != tag) return true;
+    final last = prefs.getInt(_keyPromptAt) ?? 0;
+    return DateTime.now().millisecondsSinceEpoch - last >
+        interval.inMilliseconds;
+  }
+
+  static Future<void> markPrompted(String tag) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyPromptTag, tag);
+    await prefs.setInt(_keyPromptAt, DateTime.now().millisecondsSinceEpoch);
   }
 
   /// semver 比较: [remote] 是否比 [local] 新 ("1.2.0" > "1.1.99")

@@ -164,9 +164,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     icon: Icons.bar_chart_rounded,
                     title: '使用统计',
                     onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(
-                        builder: (_) => const UsageStatsPage(),
-                      ),
+                      MaterialPageRoute(builder: (_) => const UsageStatsPage()),
                     ),
                   ),
                 ],
@@ -202,9 +200,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                   _SettingsRow(
                     icon: Icons.dns_outlined,
                     title: 'MCP',
-                    onTap: () => Navigator.of(context).push(
-                      MaterialPageRoute(builder: (_) => const McpPage()),
-                    ),
+                    onTap: () => Navigator.of(
+                      context,
+                    ).push(MaterialPageRoute(builder: (_) => const McpPage())),
                   ),
                   _SettingsRow(
                     icon: Icons.terminal_outlined,
@@ -293,7 +291,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       );
                     },
                   ),
-
                 ],
               ),
             ),
@@ -348,7 +345,6 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                 ],
               ),
             ),
-
           ],
         ),
       ),
@@ -432,9 +428,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final session = await storage.getSession();
     final account = await storage.getAccount();
     if (session == null || !session.isValid || account == null) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('未登录，无可导出凭证')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('未登录，无可导出凭证')));
       return;
     }
     final payload = jsonEncode({
@@ -470,9 +466,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   void _exportLogs(BuildContext context) {
     final text = appLog.exportLog();
     if (text.isEmpty) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('暂无日志')),
-      );
+      ScaffoldMessenger.of(
+        context,
+      ).showSnackBar(const SnackBar(content: Text('暂无日志')));
       return;
     }
     Clipboard.setData(ClipboardData(text: text));
@@ -490,8 +486,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     ScaffoldMessenger.of(context).showSnackBar(
       const SnackBar(content: Text('正在检查更新…'), duration: Duration(seconds: 1)),
     );
-    final info = await UpdateService.check();
+    final (:info, :ok) = await UpdateService.checkDetailed();
     if (!context.mounted) return;
+    if (!ok) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('检查更新失败，请检查网络后重试'),
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
     if (info == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
@@ -539,7 +544,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       context: context,
       constraints: BoxConstraints(
         maxWidth: 640,
-        minHeight: MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
+        minHeight:
+            MediaQuery.of(context).size.height * AppSheet.minHeightFactor,
       ),
       showDragHandle: true,
       // ⚠️ 不透明背景, 避免深色主题的半透明 surface 透出底层卡片重叠。
@@ -655,7 +661,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     final current = ref.watch(pipLinesProvider);
                     final selected = n == current;
                     return ListTile(
-                      leading: const Icon(Icons.picture_in_picture_alt_outlined),
+                      leading: const Icon(
+                        Icons.picture_in_picture_alt_outlined,
+                      ),
                       title: Text('$n 行'),
                       trailing: selected
                           ? Icon(
