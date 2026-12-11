@@ -785,6 +785,20 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     final theme = Theme.of(context);
     final state = widget.state;
 
+    // ★ extendBodyBehindAppBar 时 Scaffold 已把 appBar 高度算进 body 的
+    // MediaQuery.padding.top (= 状态栏 + 64 胶囊栏), topInset 即胶囊栏
+    // 底边。之前各处再 +64 是重复计算, 重连横幅/计划面板整体下移一大截
+    // (真机截图实证: 横幅离胶囊约 80dp 空白)。
+    final topInset = MediaQuery.of(context).padding.top;
+    // 顶部横幅类 (连接状态/错误/计划批准) 是否在 Column 流里占位:
+    // 占位时列表区已被顶到横幅之下, 浮动面板只需小间距; 无横幅时
+    // 列表区从屏幕顶起 (内容穿过胶囊栏), 面板要自己避开胶囊栏。
+    final connState = ref.watch(relayConnectionStateProvider).valueOrNull;
+    final topBannerShown =
+        (connState != null && connState != RelayConnectionState.ready) ||
+        state.error != null ||
+        state.pendingPlan != null;
+
     // 最后一条用户消息位置: build 里算一次。
     // (原实现每条消息都向后扫描剩余列表判断, O(n²), 长会话明显卡顿)
     final lastUserIndex = state.messages.lastIndexWhere(
@@ -915,7 +929,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               if (connState == RelayConnectionState.error) {
                 return Padding(
                   padding: EdgeInsets.only(
-                    top: MediaQuery.of(context).padding.top + 64,
+                    top: topInset + 6,
                     left: 12,
                     right: 12,
                   ),
@@ -985,7 +999,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               };
               return Padding(
                 padding: EdgeInsets.only(
-                  top: MediaQuery.of(context).padding.top + 64,
+                  top: topInset + 6,
                   left: 12,
                   right: 12,
                 ),
@@ -1034,7 +1048,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               if (state.error != null)
                 Padding(
                   padding: EdgeInsets.only(
-                    top: MediaQuery.of(context).padding.top + 64,
+                    top: topInset + 6,
                   ),
                   child: ErrorBanner(
                     message: state.error!,
@@ -1048,7 +1062,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               if (state.pendingPlan != null)
                 Padding(
                   padding: EdgeInsets.only(
-                    top: MediaQuery.of(context).padding.top + 64,
+                    top: topInset + 6,
                   ),
                   child: PlanApprovalCard(
                     planText: state.pendingPlan!,
@@ -1079,7 +1093,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                           // 已有缓存内容时的同步指示条 (断连恢复/刷新中)
                           if (state.isLoadingHistory)
                             Positioned(
-                              top: MediaQuery.of(context).padding.top + 64,
+                              top: topBannerShown ? 0 : topInset,
                               left: 0,
                               right: 0,
                               child: LinearProgressIndicator(
@@ -1201,10 +1215,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                                   // 翻到最旧消息时第一条不被悬浮头部遮挡
                                   SliverToBoxAdapter(
                                     child: SizedBox(
-                                      height:
-                                          AppSpacing.sm +
-                                          MediaQuery.of(context).padding.top +
-                                          64,
+                                      height: AppSpacing.sm + topInset,
                                     ),
                                   ),
                                 ],
@@ -1227,7 +1238,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                 // 内容可穿过顶部: 面板下移到胶囊栏之下
                 if (state.plan.isNotEmpty)
                   Positioned(
-                    top: MediaQuery.of(context).padding.top + 64,
+                    top: topBannerShown ? 8 : topInset + 6,
                     left: 0,
                     right: 0,
                     child: PlanList(
@@ -1308,7 +1319,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
             top: 0,
             left: 0,
             right: 0,
-            height: MediaQuery.of(context).padding.top + 76,
+            height: topInset + 12,
             child: IgnorePointer(
               child: DecoratedBox(
                 decoration: BoxDecoration(
@@ -1336,7 +1347,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     final shimmerColor = theme.colorScheme.surfaceContainerHighest;
     // 内容可穿过顶部: 骨架从胶囊栏下开始
     final topInset =
-        AppSpacing.sm + MediaQuery.of(context).padding.top + 64;
+        AppSpacing.sm + MediaQuery.of(context).padding.top;
     return Padding(
       padding: EdgeInsets.fromLTRB(AppSpacing.md, topInset, AppSpacing.md, 0),
       child: Column(
@@ -1426,7 +1437,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     final (greeting, sub) = _greetingForNow();
     // 内容可穿过顶部: 空态垂直居中时避开胶囊栏
     return Padding(
-      padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top + 64),
+      padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
       child: Center(
       child: Column(
         mainAxisAlignment: MainAxisAlignment.center,

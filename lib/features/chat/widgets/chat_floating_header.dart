@@ -58,7 +58,9 @@ class ChatFloatingHeader extends StatelessWidget
     required this.onOpenSettings,
   });
 
-  /// 主体高度 (不含状态栏); body 顶部占位 = padding.top + 该值
+  /// 主体高度 (不含状态栏)。注意: extendBodyBehindAppBar 时 Scaffold
+  /// 已把 状态栏+该值 算进 body 的 MediaQuery.padding.top, body 内
+  /// 不要再 +barHeight, 否则整体下移 (真机截图实证)。
   static const double barHeight = 64;
 
   /// 三枚胶囊统一高度 (等高, 两侧宽度=高度 → 正圆)。48 而非 44:
