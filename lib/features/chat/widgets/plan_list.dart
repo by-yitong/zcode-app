@@ -125,11 +125,16 @@ class PlanListState extends State<PlanList>
       decoration: BoxDecoration(
         color: cardBg,
         borderRadius: BorderRadius.circular(AppRadius.md),
-        border: Border.all(
-          color: isActive
-              ? AppColors.accent.withValues(alpha: 0.4)
-              : theme.colorScheme.outlineVariant,
-        ),
+        // 无边框 (用户偏好): 靠填充色 + 柔和阴影与底层消息区分。
+        // 活跃态用一层 accent 淡影提示, 不再描边。
+        boxShadow: [
+          BoxShadow(
+            color: (isActive ? AppColors.accent : Colors.black)
+                .withValues(alpha: isActive ? 0.18 : 0.08),
+            blurRadius: 16,
+            offset: const Offset(0, 4),
+          ),
+        ],
       ),
       clipBehavior: Clip.antiAlias,
       constraints: const BoxConstraints(maxHeight: 240),

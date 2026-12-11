@@ -916,14 +916,19 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                 return Padding(
                   padding: EdgeInsets.only(
                     top: MediaQuery.of(context).padding.top + 64,
+                    left: 12,
+                    right: 12,
                   ),
                   child: Container(
                     width: double.infinity,
                     padding: const EdgeInsets.symmetric(
-                      horizontal: 12,
-                      vertical: 6,
+                      horizontal: 14,
+                      vertical: 8,
                     ),
-                    color: Colors.red.withValues(alpha: 0.15),
+                    decoration: BoxDecoration(
+                      color: Colors.red.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(16),
+                    ),
                     child: Row(
                       children: [
                         const Icon(
@@ -981,14 +986,19 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               return Padding(
                 padding: EdgeInsets.only(
                   top: MediaQuery.of(context).padding.top + 64,
+                  left: 12,
+                  right: 12,
                 ),
                 child: Container(
                   width: double.infinity,
                   padding: const EdgeInsets.symmetric(
-                    horizontal: 16,
-                    vertical: 6,
+                    horizontal: 14,
+                    vertical: 8,
                   ),
-                  color: info.$2.withValues(alpha: 0.15),
+                  decoration: BoxDecoration(
+                    color: info.$2.withValues(alpha: 0.15),
+                    borderRadius: BorderRadius.circular(16),
+                  ),
                   child: Row(
                     children: [
                       Icon(info.$1, size: 14, color: info.$2),
@@ -1553,7 +1563,9 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                       maxLines: 6,
                       style: theme.textTheme.bodyLarge?.copyWith(height: 1.4),
                       decoration: InputDecoration(
-                        hintText: '提出后续修改要求',
+                        hintText: widget.state.messages.isEmpty
+                            ? '想让我做什么？'
+                            : '提出后续修改要求',
                         hintStyle: TextStyle(
                           color: theme.colorScheme.onSurfaceVariant,
                         ),
