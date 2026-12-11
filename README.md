@@ -1,193 +1,113 @@
+<div align="center">
+
+<img src="assets/images/app_icon.png" width="96" alt="ZCode App 图标">
+
 # ZCode App
 
-> ZCode AI 编程助手的 Flutter 移动客户端（瘦客户端 / Thin Client）
+**把桌面上的 ZCode AI 编程助手装进口袋 —— 手机上随时看进度、发指令、审变更。**
 
-[![Flutter](https://img.shields.io/badge/Flutter-3.44.2-02569B?logo=flutter)](https://flutter.dev)
-[![Dart](https://img.shields.io/badge/Dart-3.12-0175C2?logo=dart)](https://dart.dev)
-[![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android)](https://www.android.com)
-[![iOS](https://img.shields.io/badge/iOS-未测试-lightgrey?logo=apple)](#-环境要求)
+[![Release](https://img.shields.io/github/v/release/by-yitong/zcode-app?label=最新版&color=3B82F6)](https://github.com/by-yitong/zcode-app/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/by-yitong/zcode-app/total?label=下载量&color=22C55E)](https://github.com/by-yitong/zcode-app/releases)
+[![Flutter](https://img.shields.io/badge/Flutter-3.44+-02569B?logo=flutter)](https://flutter.dev)
+[![Platform](https://img.shields.io/badge/Platform-Android-3DDC84?logo=android)](#下载安装)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 
-ZCode（zcode.z.ai）是智谱 AI（bigmodel）的 AI 编程助手。本仓库是它的**原生移动端**：APP 不做任何 AI 推理或文件 I/O，而是通过逆向工程的 WebSocket + RPC 协议接入 ZCode 的 **Relay 中继架构**，把命令转发到一台**在线的桌面端 Host 进程**，再以流式方式渲染结果。
+</div>
 
-所有协议均为**逆向实测**（非官方文档），`docs/` 是协议规格，`tool/` 是产生这些规格的探针脚本——这两处是线上协议的权威来源。
+ZCode（[zcode.z.ai](https://zcode.z.ai)）是智谱 AI 的 AI 编程助手，跑在你的电脑上。本仓库是它的**非官方原生移动客户端**（Flutter）：App 本身不做 AI 推理，而是通过 ZCode 的 Relay 中继协议连到你**在线的桌面端**，把对话、工具调用、文件变更实时流式渲染到手机上。电脑在跑任务，你在外面也能盯着、插话、批权限。
 
 ---
 
-## ✨ 功能特性
+## 下载安装
+
+到 [Releases](https://github.com/by-yitong/zcode-app/releases/latest) 下载最新的 `app-arm64-v8a-release.apk`，装到 Android 手机上即可（arm64，绝大多数近几年的手机都是）。
+
+> iOS 暂未适配、未测试。Flutter 理论上跨平台，欢迎有设备的大佬帮忙验证（见[参与贡献](#参与贡献)）。
+
+## 使用方式
+
+1. 电脑上打开 ZCode 桌面端并保持在线（任务实际在电脑上跑，手机只是遥控器）。
+2. 打开 App，用 ZCode 账号登录。
+3. 在设备列表里选你的电脑（离线的会置灰选不了）。
+4. 进工作区 → 打开任务 → 对话。模式切换、模型选择、权限确认都在聊天页里。
+
+## 功能
 
 | 模块 | 能力 |
 |------|------|
-| 🔐 **登录** | 粘贴连接地址 **或** 扫码，从桌面端会话导入**实时** `remote/v3` URL；Cookie 由 APP 自动 HTTP 拉取，无需手动输入 |
-| 🗂️ **工作区** | 工作区 / 任务列表（`bootstrap-request`），本地缓存支持离线查看 |
-| 💬 **对话** | 流式 AI 回复（`model.streaming` 增量合并）、**模式热切换**（变更前确认 / 自动）、`/` 命令面板、模型选择、质量档位 |
-| 🎨 **Markdown / 代码** | `flutter_markdown` + 自研 `flutter_highlight` 代码高亮 |
-| 🧩 **技能管理** | 查看 / 启用 ZCode skills |
-| 📊 **用量统计** | GLM Coding Plan 配额与分档展示 |
-| 🔍 **全局搜索** | 命令面板式快速跳转 |
-| ⚙️ **设置** | 主题模式（浅 / 深 / 跟随系统，默认深色）、首选模型 |
+| 🔐 **账号登录** | ZCode 账号 OAuth 登录，设备列表选电脑，登录态持久化；鉴权过期明确提示重登 |
+| 🗂️ **工作区 / 任务** | 项目树 + 任务列表实时同步，本地缓存离线可看 |
+| 💬 **对话** | 流式回复、思考过程、工具调用折叠卡、计划面板、权限确认内嵌卡片 |
+| 🎛️ **控制** | 模式热切换（变更前确认 / 自动）、`/` 命令面板、模型与质量档位选择 |
+| 📝 **Markdown / 代码** | 完整 markdown 渲染 + 代码高亮，点文件链接直接预览源码 |
+| 🔀 **文件变更** | 每轮「N 个文件已更改」点进子页面看清单 + diff |
+| 📁 **文件 / Git** | 工作区文件树、Git 状态与 diff 查看 |
+| 📊 **用量统计** | GLM Coding Plan 配额、用量趋势 |
+| 🔔 **后台保活** | 前台服务保活 + 本地通知，任务完成/待确认时提醒 |
+| 📶 **连接稳定性** | 重连退避抖动、心跳探活识别半开连接、网络恢复立即重连 |
+| 🎨 **主题** | 浅色 / 深色 / 跟随系统 |
 
----
-
-## 🏗️ 架构
-
-四层分层（详见 `docs/开发方案.md §4.1`）：
+## 工作原理
 
 ```
-UI (features/*/screens)
-        ↓
-Riverpod providers (providers/)        ← 手写 Provider, 无 build_runner codegen
-        ↓
-Repositories (data/repositories/)
-        ↓
-RelayClient (WebSocket)  +  ZcodeApiClient (HTTP)  +  SecureStorage
+手机 App ──HTTPS──► 账号服务 (OAuth 拿 JWT → 换短时 terminal token)
+   │
+   └──WSS──► Relay 中继 (wss://zcode.z.ai/api/v1/remote/ws2)
+                │
+                └──► 你的电脑上的 ZCode 桌面端 (真正跑 Agent 和文件系统)
 ```
+
+- 登录后 `GET /api/v1/remote/device` 拉设备列表，`POST /api/v1/remote/token` 换短时 token，再连 ws2 发 `auth_init`，`auth_ack.pair_status == matched` 即配对成功。
+- 业务走 Workspace Bridge 上的 RPC（二进制帧：tag + varint 自描述编码），会话用 V4 协议订阅快照 + 增量帧。
+- 协议最初为逆向实测；官方 [zai-org/ZCode](https://github.com/zai-org/ZCode) 开源后已对照其源码核对。规格沉淀在 [`docs/v4-API协议规格.md`](docs/v4-API协议规格.md)，是本仓库协议实现的权威参考。
+
+## 从源码构建
+
+环境：Flutter 3.44+ / Dart 3.12+，Android 设备或模拟器。
+
+```bash
+flutter pub get
+flutter run          # 调试运行 (包名 com.zcode.zcode_app.debug, 与正式版并存)
+flutter analyze      # 静态分析
+flutter test         # 全部测试
+```
+
+正式包走 GitHub Actions：push `v*` tag 自动打包 arm64 APK 并发布 Release，发布说明取 `docs/release-notes/<tag>.md`。
 
 ### 目录结构
 
 ```
 lib/
-├── main.dart                    # 入口: ProviderScope + 恢复主题
 ├── core/
-│   ├── relay/                   # ★ 核心: WebSocket + RPC 二进制协议
-│   │   ├── relay_client.dart    # 连接生命周期 + 4 步 HMAC 握手 + 异步分发
-│   │   ├── rpc_codec.dart       # 自描述二进制帧编解码 (tag + varint)
-│   │   ├── relay_protocol.dart  # 数据层请求/响应
-│   │   └── relay_events.dart    # 会话事件类型
-│   ├── config/  network/  storage/  services/
-├── data/
-│   ├── models/                  # 手写纯 Dart 模型 (未启用 freezed)
-│   └── repositories/
-├── features/                    # 按业务域切分
-│   ├── auth/    workspace/   chat/
-│   ├── settings/  skills/    search/
-├── providers/                   # app_providers.dart + chat_provider.dart
-└── shared/
-    ├── theme/                   # 设计令牌 + 路由 + 主题
-    └── widgets/
+│   ├── relay/        # ★ Relay 协议: 连接生命周期 / RPC 编解码 / 事件类型
+│   ├── network/      # 账号 API / 重连策略
+│   └── storage/  notifications/  services/
+├── data/             # 手写模型 + repositories (无 codegen)
+├── features/         # auth / chat / files / git / search / settings
+├── providers/        # Riverpod 手写 Provider (app + chat)
+└── shared/           # 设计令牌 / 路由 / 通用组件
+docs/                 # 协议规格与设计文档
+tool/                 # 协议探针脚本 (含真实凭据的文件已被 gitignore, 严禁提交)
 ```
 
-### 状态管理
-
-- **Riverpod 2.x，纯手写 Provider**（无 `@riverpod` 注解、无 codegen）。
-- `relayClientProvider` 由持久化的 `ZcodeSession` 派生 `RelayClient`；其下游 `workspaceRepositoryProvider`、`chatProvider` 仅在会话有效时可用。
-- 路由：`go_router`，聊天页通过查询参数打开：`/chat?workspace=<path>&task=<id>`。
-
----
-
-## 🔌 Relay 协议（APP 的心脏）
-
-连接生命周期（`relay_client.dart`）：
-
-1. **WebSocket 连接** `wss://zcode.z.ai/ws?mid={mid}`，携带 `Cookie` + `Origin` 头。
-2. **4 步 HMAC 握手**：`auth_init` → 服务端 `auth_challenge(nonce)` → 客户端 `auth_response`，其中 `proof = base64url(HMAC-SHA256(passHash, "{nonce}|terminal|{deviceSid}"))` → 服务端 `auth_ack`。
-3. **数据层请求**（JSON，按 `requestId` 匹配）：`bootstrap-request`、`workspace-bridge-open`。
-4. **Workspace Bridge** 打开通往桌面 Host 的通道；服务端自动推送 **RPC Init**（type=200），`_rpcReady` 置位后方可发起 RPC。
-5. **RPC 帧**承载真实业务调用，使用**自描述二进制格式**。
-
-二进制帧（`rpc_codec.dart`）：每个值 = `tag 字节 + varint(LEB128)`（tag：0=null, 1=string, 2/3=bytes, 4=list, 5=JSON, 6=int）；帧 = `[typeCode, id, channel, method/event] + body`。RPC 类型码：100=PromiseRequest、102=EventListen、200=Init、201=OK、202/203=Error、204=EventFire。
-
-### 一次对话的流转（`chat_provider.dart`）
-
-```
-sendMessage
-  → (新会话先 createSession)
-  → subscribeSessionEvents(sessionId)
-  → enqueueTaskCommand                # 立即返回, 回复经事件流回传
-        ↓
-session.event 帧 (按 kind 区分阶段):
-  snapshot → state.updated → turn.started
-  → model.streaming (重复, payload.delta 增量文本; 内层 kind: text_delta / reasoning_delta)
-  → session.updated → turn.completed
-```
-
-`ChatNotifier._onSessionEvent` 把增量合并到最后一条 assistant 消息，在 `turn.completed` 时定稿。
-
-> 完整权威规格见 `docs/API协议规格.md`（含所有 RPC 方法表，随探针实测持续订正）。
-
----
-
-## 🚀 快速开始
-
-### 环境要求
-
-- Flutter 3.44.2 / Dart 3.12（参见 `.metadata`）
-- Android 设备或模拟器
-- 一台在线的 ZCode 桌面端 Host（用于实际 AI 推理）
-
-> ℹ️ **关于 iOS**：项目未配置 iOS target，也未在 iOS 上测试过。理论上 Flutter 跨平台、依赖也未声明 iOS 不兼容，**但能否正常运行未经确认**——可自行 `flutter create -i ios .` 补全 iOS 工程后实测，欢迎反馈。
-
-### 安装与运行
-
-```bash
-flutter pub get          # 安装依赖
-flutter run              # 在已连接的设备 / 模拟器上运行
-flutter analyze          # lint + 静态分析 (flutter_lints)
-flutter test             # 跑全部 widget / 单元测试
-```
-
-### 生成应用图标
-
-```bash
-dart run flutter_launcher_icons
-```
-
-### 探针脚本（调试协议）
-
-```bash
-# 对线上会话 URL 跑最新一轮端到端探针（登录→订阅→发送→打印事件）
-dart run tool/probe25.dart "<zcode-url>"
-```
-
-> ⚠️ `tool/session*.json` 与 `tool/captures/` 含真实 cookie / token，**已被 gitignore，严禁提交**。
-
----
-
-## 🔑 使用方式
-
-1. 在桌面端 ZCode 中打开「远程控制」，复制（或生成二维码）连接地址：`/remote/v3?sid=...&hash=...&mid=...&name=...`。
-2. 打开 APP，**粘贴地址**或**扫码**登录。
-3. 进入工作区列表 → 选择工作区 → 打开聊天 → 与 AI 对话。
-4. 通过 `/` 命令面板、模式选择器、模型选择器控制行为。
-
----
-
-## ⚠️ 关键约束 / 注意事项
-
-- **Cookie 过期是独立使用场景的头号障碍。** `acw_tc`（服务端 `Set-Cookie`，`Max-Age=1800`/30 分钟）+ `_c_WBKFRo`（JS 挑战 cookie，脚本拿不到）共同保证 WS 握手。仅凭 HTTP 拉到的新鲜 `acw_tc` **不会**触发 `auth_challenge`（probe23 实测）。**凭据无法长期缓存复用**——APP 必须依赖用户从桌面端导入**实时** URL。长期刷新机制仍是开放问题（`docs/开发方案.md §7.2`）。
-- **没有 REST API（路径 B）。** 所有业务操作（发消息、拉历史…）都走 WebSocket + RPC Bridge。`ZcodeApiClient` / `remoteControlApiPrefix` 仅供未经验证的「路径 A」使用，不要假设那些 REST 端点可用。
-- **OAuth 用于模型提供商鉴权，而非设备登录。** `/api/v1/oauth/token` 授权智谱 / bigmodel 账号调用 GLM，**不会**签发 `remoteControlToken` / relay 凭据（详见 `docs/API协议规格.md §7.3`）。
-- **桌面 Host 必须在线**，否则任何 Bridge / RPC 都无法工作。`workspace-bridge-error` 且 `reason: "desktop-disconnected"` 即代表 Host 未连 Relay。
-- **device_sid 冲突会互相踢线**。APP 应使用独立 device_sid，避免把桌面 Host 顶掉。
-- **`workspaceKey` == `workspacePath`**（已验证），`Workspace.fromJson` 会把两者赋同值。
-
----
-
-## 📚 文档
+## 文档
 
 | 文件 | 内容 |
 |------|------|
-| `docs/API协议规格.md` | **权威协议规格**（实测，含 RPC 方法表） |
-| `docs/开发方案.md` | 整体架构 / 技术选型 / 路线图 |
-| `docs/API逆向分析.md` | 早期逆向分析（部分已被规格文档订正） |
-| `docs/ui-optimization.md` | UI 优化记录 |
-| `docs/ui-style-guide.md` | **UI 设计规范**（基调 / 签名动作 / 三条硬规矩 / 反 AI-slop 清单） |
-| `CLAUDE.md` | 给 AI 协作者的项目导览 |
-| `tool/probe*.dart` | 产生协议规格的探针脚本 |
+| [`docs/v4-API协议规格.md`](docs/v4-API协议规格.md) | **权威协议规格**（账号登录 / ws2 / V4 会话） |
+| [`docs/API协议规格.md`](docs/API协议规格.md) | 早期协议规格（与 v4 文档冲突时以 v4 为准） |
+| [`docs/开发方案.md`](docs/开发方案.md) | 整体架构 / 技术选型 |
+| [`docs/ui-style-guide.md`](docs/ui-style-guide.md) | UI 设计规范 |
+| [`CLAUDE.md`](CLAUDE.md) | 给 AI 协作者的项目导览（含大量实测坑位） |
 
----
+## 参与贡献
 
-## 📝 协议逆向工作流
+欢迎 PR 和 Issue。改协议相关代码前请先看 `docs/v4-API协议规格.md`；提 PR 时跑一遍 `flutter analyze` + `flutter test`。
 
-`docs/` 中的协议是增量逆向得到的，**后续订正覆盖早期结论**（每份文档都带探针日期引用）。修改协议相关代码时：
+感谢每一位贡献者，特别感谢 [@huiyi9420](https://github.com/huiyi9420) 的连接稳定性 PR（退避抖动 / 鉴权失败即停 / 网络恢复立即重连）。
 
-- `tool/probe*.dart` 是独立可 `dart run` 的脚本，用于对线上会话验证行为。`probe25.dart` 是最新端到端探针。`rpc_codec.dart` 的编解码辅助在探针中保持同步。
-- 用探针验证 / 修改协议行为后，**同步更新 `docs/API协议规格.md` 对应章节**——它是 APP 代码遵循的规范基线。
+## 许可与声明
 
----
+[MIT License](./LICENSE)。
 
-## 📄 许可
-
-[MIT License](./LICENSE) — Copyright © 2026 zcode-app contributors。
-
-ZCode、智谱 AI、GLM 等名称版权归相应所有方所有。本项目与官方无任何关联，协议实现均为独立逆向研究成果。
+本项目为个人开发的非官方客户端，与智谱 AI 及 ZCode 官方无任何关联。ZCode、智谱 AI、GLM 等名称版权归相应所有方所有。协议实现为独立研究成果，使用时请遵守 ZCode 的服务条款；桌面端必须在线，App 才能工作。
