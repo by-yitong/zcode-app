@@ -1294,6 +1294,7 @@ class V4BackgroundWork {
 
   /// 子会话 id (kind=='subagent' 时有值, 用于关联子会话)
   final String? childSessionId;
+  final bool blocked;
 
   V4BackgroundWork({
     required this.workId,
@@ -1302,6 +1303,7 @@ class V4BackgroundWork {
     this.status = 'running',
     required this.startedAt,
     this.childSessionId,
+    this.blocked = false,
   });
 
   factory V4BackgroundWork.fromJson(Map<String, dynamic> j) => V4BackgroundWork(
@@ -1310,21 +1312,50 @@ class V4BackgroundWork {
     title: j['title'] as String? ?? '',
     status: j['status'] as String? ?? 'running',
     childSessionId: j['childSessionId'] as String?,
+    blocked: j['blocked'] == true,
     startedAt: j['startedAt'] != null
         ? DateTime.fromMillisecondsSinceEpoch(j['startedAt'] as int)
         : DateTime.now(),
   );
 }
 
+/// 会话级 V4 活跃子智能体，不受消息窗口分页限制。
+class V4RunningSubagent {
+  final String childSessionId;
+  final String type;
+  final String title;
+  final String status;
+
+  const V4RunningSubagent({
+    required this.childSessionId,
+    this.type = '',
+    this.title = '',
+    this.status = 'running',
+  });
+
+  factory V4RunningSubagent.fromJson(Map<String, dynamic> j) =>
+      V4RunningSubagent(
+        childSessionId: j['childSessionId'] is String
+            ? j['childSessionId'] as String
+            : '',
+        type: j['subagentType'] is String ? j['subagentType'] as String : '',
+        title: j['title'] is String ? j['title'] as String : '',
+        status: j['status'] == 'blocked' ? 'blocked' : 'running',
+      );
+}
+
 class V4Subagents {
   final int revision;
   final List<String> childSessionIds;
   final int endedTotal;
+  // null 表示旧端未提供运行列表，空列表表示当前没有活跃子智能体。
+  final List<V4RunningSubagent>? running;
 
   V4Subagents({
     this.revision = 0,
     this.childSessionIds = const [],
     this.endedTotal = 0,
+    this.running,
   });
 
   factory V4Subagents.fromJson(Map<String, dynamic> j) => V4Subagents(
@@ -1333,5 +1364,15 @@ class V4Subagents {
         .map((e) => e.toString())
         .toList(),
     endedTotal: (j['endedTotal'] as num?)?.toInt() ?? 0,
+    running: j['running'] is List
+        ? (j['running'] as List)
+              .whereType<Map>()
+              .map(
+                (raw) =>
+                    V4RunningSubagent.fromJson(Map<String, dynamic>.from(raw)),
+              )
+              .where((agent) => agent.childSessionId.isNotEmpty)
+              .toList(growable: false)
+        : null,
   );
 }
