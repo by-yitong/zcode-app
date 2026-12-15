@@ -39,6 +39,7 @@ import '../widgets/plan_list.dart';
 import '../widgets/tool_activity.dart';
 import '../widgets/work_history.dart';
 import '../widgets/composer.dart';
+import '../widgets/composer_status.dart';
 import '../widgets/question_sheet.dart';
 import '../widgets/execution_trace.dart';
 import '../widgets/running_works.dart';
@@ -48,7 +49,7 @@ import '../../../shared/widgets/reveal_drawer.dart';
 import '../../git/screens/git_screen.dart';
 import '../../files/screens/file_tree_screen.dart';
 import '../../../providers/git_provider.dart'
-    show GitRef, gitAvailabilityProvider;
+    show GitRef, gitAvailabilityProvider, composerGitStatsProvider;
 import '../../../providers/file_tree_provider.dart';
 
 /// AI 对话页 — 核心交互界面 (实测对接 2026-06-15)
@@ -764,6 +765,27 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = widget.state;
+    final visibleShortcuts = ref.watch(composerShortcutsProvider);
+    final planAtBottom = visibleShortcuts.contains(ComposerShortcut.plan);
+    final filesAtBottom = visibleShortcuts.contains(ComposerShortcut.files);
+    final showWorkShortcut = visibleShortcuts.contains(ComposerShortcut.active);
+    final canShowChanges =
+        filesAtBottom &&
+        ref.watch(gitAvailabilityProvider(widget.workspacePath)).valueOrNull ==
+            true;
+    if (canShowChanges) {
+      ref.listen(chatProvider(widget.chatRef).select((s) => s.isResponding), (
+        previous,
+        responding,
+      ) {
+        if (previous == true && !responding) {
+          ref.invalidate(composerGitStatsProvider(_composerGitRef));
+        }
+      });
+    }
+    final composerChanges = canShowChanges
+        ? ref.watch(composerGitStatsProvider(_composerGitRef)).valueOrNull
+        : null;
 
     // ★ topInset = 胶囊栏底边 (状态栏 + 64)。注意 build 的 context 在
     // Scaffold 之上, 这里的 MediaQuery.padding.top 只有状态栏; 而 body
@@ -873,24 +895,10 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
         onOpenGit:
             ref
                     .watch(gitAvailabilityProvider(widget.workspacePath))
-                    .valueOrNull !=
+                    .valueOrNull ==
                 true
-            ? null
-            : () {
-                // 推页前清焦点: 避免返回时残留焦点导致键盘自动弹起
-                FocusManager.instance.primaryFocus?.unfocus();
-                Navigator.push(
-                  context,
-                  MaterialPageRoute<void>(
-                    builder: (_) => GitScreen(
-                      gitRef: GitRef(
-                        workspacePath: widget.workspacePath,
-                        workspaceIdentity: widget.chatRef.workspaceIdentity,
-                      ),
-                    ),
-                  ),
-                );
-              },
+            ? _openGitTools
+            : null,
         onOpenSettings: () => context.push(AppRoutes.settings),
       ),
       // 内容可穿过顶部: 无占位块, 消息列表从 y=0 起滚, 从三枚胶囊的空隙
@@ -1228,7 +1236,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                           ),
                     // 浮动: Todo 计划面板 (叠加在消息列表上方, 展开/收起不影响列表滚动)
                     // 内容可穿过顶部: 面板下移到胶囊栏之下
-                    if (state.plan.isNotEmpty)
+                    if (!planAtBottom && state.plan.isNotEmpty)
                       Positioned(
                         top: topBannerShown ? 8 : topInset + 6,
                         left: 0,
@@ -1259,10 +1267,60 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                   final bashWorks = state.backgroundWorks
                       .where((w) => w.kind == 'bash' && w.status == 'running')
                       .toList();
-                  if (runningSubs.isEmpty && bashWorks.isEmpty) {
-                    return const SizedBox.shrink();
+                  final hasWork =
+                      showWorkShortcut &&
+                      (runningSubs.isNotEmpty || bashWorks.isNotEmpty);
+                  void openActive() => showRunningWorksSheet(
+                    context,
+                    theme: theme,
+                    subagents: runningSubs,
+                    bashWorks: bashWorks,
+                    onOpenSubagent: (part) {
+                      if (!mounted) return;
+                      // 先关清单弹窗, 再从该 SubagentPart 构建详情弹窗
+                      Navigator.of(context).pop();
+                      final nodes = buildExecutionNodes([part]);
+                      if (nodes.isEmpty) return;
+                      showExecutionDetail(
+                        context,
+                        nodes.first,
+                        theme,
+                        onLoadChildren: (childSessionId) => ref
+                            .read(chatProvider(widget.chatRef).notifier)
+                            .loadSubagentChildren(childSessionId),
+                        onLiveRefresh: (childSessionId) => ref
+                            .read(chatProvider(widget.chatRef).notifier)
+                            .refreshSubagentDetail(childSessionId),
+                      );
+                    },
+                    onCancelBash: (work) => ref
+                        .read(chatProvider(widget.chatRef).notifier)
+                        .cancelBackgroundWork(work.workId),
+                  );
+
+                  if (planAtBottom || filesAtBottom) {
+                    return ComposerStatusBar(
+                      plan: planAtBottom ? state.plan : const [],
+                      responding: state.isResponding,
+                      active: hasWork
+                          ? runningSubs.length + bashWorks.length
+                          : 0,
+                      onAgents: openActive,
+                      changes: composerChanges,
+                      onChanges: canShowChanges ? _openGitTools : null,
+                      onPlan: () => showModalBottomSheet<void>(
+                        context: context,
+                        isScrollControlled: true,
+                        showDragHandle: true,
+                        builder: (_) => Consumer(
+                          builder: (context, ref, child) => ComposerPlanSheet(
+                            plan: ref.watch(chatProvider(widget.chatRef)).plan,
+                          ),
+                        ),
+                      ),
+                    );
                   }
-                  // 胶囊自带入场动画, 常驻与消失由这里直接增删 (短内容, 无需 AnimatedSize)
+                  if (!hasWork) return const SizedBox.shrink();
                   return Padding(
                     padding: const EdgeInsets.only(
                       bottom: AppSpacing.sm - 2,
@@ -1272,33 +1330,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                     child: RunningWorkBar(
                       subagentCount: runningSubs.length,
                       bashCount: bashWorks.length,
-                      onTap: () => showRunningWorksSheet(
-                        context,
-                        theme: theme,
-                        subagents: runningSubs,
-                        bashWorks: bashWorks,
-                        onOpenSubagent: (part) {
-                          if (!mounted) return;
-                          // 先关清单弹窗, 再从该 SubagentPart 构建详情弹窗
-                          Navigator.of(context).pop();
-                          final nodes = buildExecutionNodes([part]);
-                          if (nodes.isEmpty) return;
-                          showExecutionDetail(
-                            context,
-                            nodes.first,
-                            theme,
-                            onLoadChildren: (childSessionId) => ref
-                                .read(chatProvider(widget.chatRef).notifier)
-                                .loadSubagentChildren(childSessionId),
-                            onLiveRefresh: (childSessionId) => ref
-                                .read(chatProvider(widget.chatRef).notifier)
-                                .refreshSubagentDetail(childSessionId),
-                          );
-                        },
-                        onCancelBash: (work) => ref
-                            .read(chatProvider(widget.chatRef).notifier)
-                            .cancelBackgroundWork(work.workId),
-                      ),
+                      onTap: openActive,
                     ),
                   );
                 },
@@ -1381,6 +1413,21 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     if (h < 14) return ('中午好呀', '有什么任务要交给我？');
     if (h < 18) return ('下午好', '有什么任务要交给我？');
     return ('晚上好呀，今天辛苦啦', '还有什么要交给我的吗？');
+  }
+
+  GitRef get _composerGitRef => GitRef(
+    workspacePath: widget.workspacePath,
+    workspaceIdentity: widget.chatRef.workspaceIdentity,
+  );
+
+  Future<void> _openGitTools() async {
+    FocusManager.instance.primaryFocus?.unfocus();
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(
+        builder: (_) => GitScreen(gitRef: _composerGitRef),
+      ),
+    );
+    if (mounted) ref.invalidate(composerGitStatsProvider(_composerGitRef));
   }
 
   Widget _buildInputArea(ThemeData theme) {

@@ -65,6 +65,9 @@ void main() async {
     ProviderScope(
       overrides: [
         themeModeProvider.overrideWith((ref) => initialThemeMode),
+        composerShortcutsProvider.overrideWith(
+          (ref) => composerShortcutsFromPrefs(prefs),
+        ),
         pipLinesProvider.overrideWith((ref) => initialPipLines),
         pipSizeStepProvider.overrideWith((ref) => initialPipSizeStep),
         pipAutoOpenProvider.overrideWith((ref) => initialPipAutoOpen),

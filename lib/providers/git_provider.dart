@@ -139,7 +139,8 @@ class GitController extends StateNotifier<GitState> {
         _api.getCommitGraph(_ws),
       ]);
       final summary = results[0] as GitSummary;
-      final graph = results[3] as ({List<GitCommitEntry> commits, bool hasMore});
+      final graph =
+          results[3] as ({List<GitCommitEntry> commits, bool hasMore});
       final (unstaged, staged) = _splitChanges(results);
       state = GitState(
         phase: (summary.branchName == null && summary.headRefType == null)
@@ -166,8 +167,14 @@ class GitController extends StateNotifier<GitState> {
   /// 按 isStaged 标志把两段 getChanges 结果归入未暂存/已暂存桶
   /// (服务端按 sourceId 返回, 但条目归属以 isStaged 字段为准)。
   (List<GitChange>, List<GitChange>) _splitChanges(List<Object?> results) => (
-    [for (final c in results[1] as List<GitChange>) if (!c.isStaged) c],
-    [for (final c in results[2] as List<GitChange>) if (c.isStaged) c],
+    [
+      for (final c in results[1] as List<GitChange>)
+        if (!c.isStaged) c,
+    ],
+    [
+      for (final c in results[2] as List<GitChange>)
+        if (c.isStaged) c,
+    ],
   );
 
   /// 行级变更共用体: 逐路径占 busy 键 → RPC → 成功后重拉
@@ -247,10 +254,8 @@ class GitController extends StateNotifier<GitState> {
   }
 
   /// 切换分支 (busy 键 'switch')。
-  Future<void> switchTo(String branchName) => _branchOp(
-    'switch',
-    () => _api.switchBranch(_ws, branchName),
-  );
+  Future<void> switchTo(String branchName) =>
+      _branchOp('switch', () => _api.switchBranch(_ws, branchName));
 
   /// 新建分支并切换 (busy 键 'create')。
   Future<void> createAndSwitch(String branchName, String? startPoint) =>
@@ -360,9 +365,61 @@ final gitApiProvider = Provider.autoDispose<GitApi>((ref) {
 /// 工作区是否可提供 Git 工具 (git 可用 且 在仓库内, 对齐网页端
 /// 「顶部 Git 操作入口可用性」: 非 git 项目隐藏入口)。
 /// 拉取失败按不可用处理 (null) — 入口隐藏, 不弹错。
-final gitAvailabilityProvider = FutureProvider.autoDispose
-    .family<bool, String>((ref, workspacePath) async {
-      final api = ref.watch(gitApiProvider);
-      final s = await api.getRepositorySummary(workspacePath);
-      return (s.isGitAvailable ?? true) && (s.isRepository ?? true);
+final gitAvailabilityProvider = FutureProvider.autoDispose.family<bool, String>(
+  (ref, workspacePath) async {
+    final api = ref.watch(gitApiProvider);
+    final s = await api.getRepositorySummary(workspacePath);
+    return (s.isGitAvailable ?? true) && (s.isRepository ?? true);
+  },
+);
+
+typedef ComposerGitStats = ({int files, int added, int removed});
+
+ComposerGitStats summarizeComposerChanges(Iterable<GitChange> changes) {
+  final entries = <(String, bool)>{};
+  final paths = <String>{};
+  var added = 0;
+  var removed = 0;
+  for (final change in changes) {
+    final key = change.repoRelativePath.isNotEmpty
+        ? change.repoRelativePath
+        : (change.workspaceRelativePath.isNotEmpty
+              ? change.workspaceRelativePath
+              : change.path);
+    if (key.isEmpty || !entries.add((key, change.isStaged))) continue;
+    paths.add(key);
+    added += change.added;
+    removed += change.removed;
+  }
+  return (files: paths.length, added: added, removed: removed);
+}
+
+/// Lightweight read-only fetch for the composer, without the Git screen's log.
+final composerGitStatsProvider = FutureProvider.autoDispose
+    .family<ComposerGitStats?, GitRef>((ref, key) async {
+      final relay = ref.watch(relayClientProvider);
+      if (relay == null) return null;
+      final api = GitApi((channel, method, args) async {
+        final parameters = (args as List).first as Map;
+        final response = await relay.rpcCall(channel, method, [
+          {
+            ...parameters,
+            if (key.workspaceIdentity case final identity?
+                when identity.isNotEmpty)
+              'workspaceIdentity': identity,
+          },
+        ]);
+        if (!response.isOk) throw StateError('Git change summary unavailable');
+        final body = response.body;
+        return body is Map ? Map<String, dynamic>.from(body) : {'raw': body};
+      });
+      try {
+        final results = await Future.wait([
+          api.getChanges(key.workspacePath, 'unstaged'),
+          api.getChanges(key.workspacePath, 'staged'),
+        ]);
+        return summarizeComposerChanges(results.expand((changes) => changes));
+      } catch (_) {
+        return null;
+      }
     });
