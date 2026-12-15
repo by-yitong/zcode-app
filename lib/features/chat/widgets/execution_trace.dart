@@ -292,6 +292,7 @@ List<ExecutionNode> _absorbExploreRuns(List<ExecutionNode> nodes) {
 /// [onLoadChildren]: 子代理 children 懒加载器 (可空 = 无下钻)
 class ExecutionNodeList extends StatelessWidget {
   final List<ExecutionNode> nodes;
+  final bool expandThinking;
   final ThemeData theme;
   final Color inkColor;
   final Future<List<MessagePart>> Function(String childSessionId)?
@@ -306,6 +307,7 @@ class ExecutionNodeList extends StatelessWidget {
   const ExecutionNodeList({
     super.key,
     required this.nodes,
+    this.expandThinking = false,
     required this.theme,
     required this.inkColor,
     this.onLoadChildren,
@@ -319,13 +321,23 @@ class ExecutionNodeList extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         for (final n in nodes)
-          ExecutionNodeWidget(
-            node: n,
-            theme: theme,
-            inkColor: inkColor,
-            onLoadChildren: onLoadChildren,
-            onLiveRefresh: onLiveRefresh,
-          ),
+          if (expandThinking &&
+              n.kind == ExecutionNodeKind.thinking &&
+              n.thoughtText?.isNotEmpty == true)
+            ThoughtBlock(
+              thought: n.thoughtText!,
+              theme: theme,
+              durationMs: n.durationMs,
+              defaultExpanded: true,
+            )
+          else
+            ExecutionNodeWidget(
+              node: n,
+              theme: theme,
+              inkColor: inkColor,
+              onLoadChildren: onLoadChildren,
+              onLiveRefresh: onLiveRefresh,
+            ),
       ],
     );
   }

@@ -71,6 +71,9 @@ void main() async {
         pipFormProvider.overrideWith((ref) => initialPipForm),
         pipPillPosProvider.overrideWith((ref) => initialPipPillPos),
         keepScreenOnProvider.overrideWith((ref) => initialKeepScreenOn),
+        autoExpandExecutionProvider.overrideWith(
+          (ref) => prefs.get(kAutoExpandExecutionPrefKey) == true,
+        ),
       ],
       child: const ZcodeApp(),
     ),
