@@ -22,7 +22,7 @@ ZCode（[zcode.z.ai](https://zcode.z.ai)）是智谱 AI 的 AI 编程助手，�
 
 到 [Releases](https://github.com/by-yitong/zcode-app/releases/latest) 下载最新的 `app-arm64-v8a-release.apk`，装到 Android 手机上即可（arm64，绝大多数近几年的手机都是）。
 
-> iOS 暂未适配、未测试。Flutter 理论上跨平台，欢迎有设备的大佬帮忙验证（见[参与贡献](#参与贡献)）。
+> iPhone / iPad 用户可前往 [@huiyi9420 维护的 iOS 社区版 Releases](https://github.com/huiyi9420/zcode-app/releases) 查看安装说明、下载适合自己设备的包（`.tipa` 适用于兼容的 TrollStore 环境，`.ipa` 未签名需自行签名；不是 App Store / TestFlight 版本）。iOS 安装或使用问题请到[社区版仓库 Issues](https://github.com/huiyi9420/zcode-app/issues) 反馈。
 
 ## 使用方式
 
