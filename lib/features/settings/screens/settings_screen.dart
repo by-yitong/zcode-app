@@ -23,6 +23,7 @@ import '../../agent/screens/cap_pages.dart';
 import '../../agent/widgets/caps_page_chrome.dart';
 import '../../chat/screens/usage_stats_page.dart';
 import 'remote_settings_screen.dart';
+import 'composer_shortcut_settings_screen.dart';
 
 /// 设置页 — DNA 提取自参考截图 (hallmark study):
 /// - 页面底: 全局浅色底即紫灰分组底 #F2F2F7 (AppColors.lightBg), 白卡无边框无阴影
@@ -238,6 +239,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     title: '主题',
                     value: themeModeLabel(ref.watch(themeModeProvider)),
                     onTap: () => _showThemePicker(context, ref),
+                  ),
+                  _SettingsRow(
+                    icon: Icons.view_week_outlined,
+                    title: '底部胶囊',
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ComposerShortcutSettingsScreen(),
+                      ),
+                    ),
                   ),
                   _SettingsRow(
                     icon: Icons.picture_in_picture_alt_outlined,
