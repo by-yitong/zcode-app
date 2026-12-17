@@ -102,6 +102,32 @@ final themeModeProvider = StateProvider<ThemeMode>((ref) => ThemeMode.dark);
 /// SharedPreferences 中存储的主题字符串 key
 const kThemeModePrefKey = 'themeMode';
 
+enum ComposerShortcut {
+  plan('任务进度'),
+  active('活跃中'),
+  files('文件变更');
+
+  const ComposerShortcut(this.label);
+  final String label;
+}
+
+const kComposerShortcutsPrefKey = 'composerShortcutVisibility';
+// 上游默认保留既有界面：任务计划仍在顶部，文件变更统计需主动开启。
+const defaultComposerShortcuts = {ComposerShortcut.active};
+final composerShortcutsProvider = StateProvider<Set<ComposerShortcut>>(
+  (ref) => defaultComposerShortcuts,
+);
+
+Set<ComposerShortcut> composerShortcutsFromPrefs(SharedPreferences prefs) {
+  final saved = prefs.get(kComposerShortcutsPrefKey);
+  if (saved is! List || saved.any((v) => v is! String))
+    return defaultComposerShortcuts;
+  return {
+    for (final item in ComposerShortcut.values)
+      if (saved.contains(item.name)) item,
+  };
+}
+
 /// 屏幕常亮开关 (会话进行中不熄屏)。默认关。
 /// 初始值在 main() 中根据 SharedPreferences 持久化数据 override;
 /// 切换时由设置页同步原生 FLAG_KEEP_SCREEN_ON (DisplayService)。
@@ -109,6 +135,10 @@ final keepScreenOnProvider = StateProvider<bool>((ref) => false);
 
 /// SharedPreferences 中存储的屏幕常亮 bool key
 const kKeepScreenOnPrefKey = 'keepScreenOn';
+
+/// 默认折叠执行过程，仅在用户主动开启时自动展开。
+const kAutoExpandExecutionPrefKey = 'autoExpandExecution';
+final autoExpandExecutionProvider = StateProvider<bool>((ref) => false);
 
 /// 任务事件提示音开关 (任务完成/AI 提问/权限请求时播系统提示音)。默认开。
 /// 初始值在设置页进入时按 SharedPreferences 回填;

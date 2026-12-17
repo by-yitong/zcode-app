@@ -23,6 +23,7 @@ import '../../agent/screens/cap_pages.dart';
 import '../../agent/widgets/caps_page_chrome.dart';
 import '../../chat/screens/usage_stats_page.dart';
 import 'remote_settings_screen.dart';
+import 'composer_shortcut_settings_screen.dart';
 
 /// 设置页 — DNA 提取自参考截图 (hallmark study):
 /// - 页面底: 全局浅色底即紫灰分组底 #F2F2F7 (AppColors.lightBg), 白卡无边框无阴影
@@ -240,6 +241,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     onTap: () => _showThemePicker(context, ref),
                   ),
                   _SettingsRow(
+                    icon: Icons.view_week_outlined,
+                    title: '底部胶囊',
+                    onTap: () => Navigator.of(context).push<void>(
+                      MaterialPageRoute<void>(
+                        builder: (_) => const ComposerShortcutSettingsScreen(),
+                      ),
+                    ),
+                  ),
+                  _SettingsRow(
                     icon: Icons.picture_in_picture_alt_outlined,
                     title: '悬浮窗行数',
                     value: '${ref.watch(pipLinesProvider)} 行',
@@ -254,6 +264,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     trailing: Switch(
                       value: ref.watch(pipAutoOpenProvider),
                       onChanged: (v) => _applyPipAutoOpen(ref, v),
+                    ),
+                  ),
+                  _SettingsRow(
+                    icon: Icons.psychology_outlined,
+                    title: '自动展开执行过程',
+                    subtitle: '开启后自动展开正在执行的过程；关闭时可手动查看',
+                    trailing: Switch(
+                      value: ref.watch(autoExpandExecutionProvider),
+                      onChanged: (enabled) =>
+                          _applyAutoExpandExecution(ref, enabled),
                     ),
                   ),
                   _SettingsRow(
@@ -695,6 +715,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(kPipLinesPrefKey, lines);
     if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+  }
+
+  Future<void> _applyAutoExpandExecution(WidgetRef ref, bool enabled) async {
+    ref.read(autoExpandExecutionProvider.notifier).state = enabled;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(kAutoExpandExecutionPrefKey, enabled);
   }
 
   /// 应用屏幕常亮: 更新 provider 状态 + 持久化 + 同步原生

@@ -25,6 +25,7 @@ String formatWorkDuration(int ms) {
 class ThoughtBlock extends StatefulWidget {
   final String thought;
   final ThemeData theme;
+  final bool defaultExpanded;
 
   /// 思考耗时 (wire: reasoning.durationMs)
   final int? durationMs;
@@ -33,6 +34,7 @@ class ThoughtBlock extends StatefulWidget {
     required this.thought,
     required this.theme,
     this.durationMs,
+    this.defaultExpanded = false,
   });
 
   @override
@@ -41,7 +43,15 @@ class ThoughtBlock extends StatefulWidget {
 
 class ThoughtBlockState extends State<ThoughtBlock>
     with SingleTickerProviderStateMixin {
-  bool _expanded = false;
+  late bool _expanded = widget.defaultExpanded;
+
+  @override
+  void didUpdateWidget(covariant ThoughtBlock oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.defaultExpanded != widget.defaultExpanded) {
+      _expanded = widget.defaultExpanded;
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
