@@ -8,19 +8,16 @@ import 'package:url_launcher/url_launcher.dart';
 
 import 'package:gpt_markdown/gpt_markdown.dart';
 
-import '../../../core/relay/relay_events.dart';
 import '../../../providers/chat_provider.dart';
 import '../../../shared/theme/app_design_tokens.dart';
 import '../../../shared/widgets/ai_markdown.dart';
 import '../../../shared/widgets/image_viewer.dart';
 import '../screens/file_preview_screen.dart';
-import 'agent_card.dart';
 import 'chat_helpers.dart';
 import 'execution_trace.dart';
 import 'frozen_markdown.dart';
 import 'plan_card.dart';
-import 'thought_block.dart';
-import 'tool_activity.dart';
+import 'thought_block.dart' show DataImage;
 import 'work_history.dart';
 
 /// 消息气泡 (用户/AI/错误)
@@ -74,11 +71,14 @@ class MessageBubble extends StatefulWidget {
   final Future<Map<String, dynamic>> Function(int rowId, String entityId)?
   fileChangesLoader;
 
+  final bool autoExpandExecution;
+
   const MessageBubble({
     required this.message,
     required this.theme,
     this.isLastUserMessage = false,
     this.isResponding = false,
+    this.autoExpandExecution = false,
     this.onEdit,
     this.onRewind,
     this.planPermission,
@@ -97,9 +97,7 @@ class MessageBubble extends StatefulWidget {
 class MessageBubbleState extends State<MessageBubble> {
   /// 从 markdown content 中提取 data URI 图片, 返回 (图片列表, 去除图片后的文本)
   // 匹配 ![alt](data:image/...;base64,...) — 旧消息内嵌图片路径
-  static final RegExp _imgRegex = RegExp(
-    r'!\[[^\]]*\]\((data:image/[^)]+)\)',
-  );
+  static final RegExp _imgRegex = RegExp(r'!\[[^\]]*\]\((data:image/[^)]+)\)');
 
   (List<String> images, String text) _extractImages(String content) {
     // 快路径: 流式文本几乎不含 data URI, 免掉两遍全文正则扫描。
@@ -354,7 +352,10 @@ class MessageBubbleState extends State<MessageBubble> {
     }
     if (!mounted) return;
     // 文件类链接: 复用预览页纯函数解析 (file:// 剥离 / :line 剥离 / 相对拼 workspace)
-    final target = parseFileLinkTarget(trimmed, workspace: widget.workspacePath);
+    final target = parseFileLinkTarget(
+      trimmed,
+      workspace: widget.workspacePath,
+    );
     if (target.path.isEmpty) return;
     await context.push(
       filePreviewRouteUrl(
@@ -511,17 +512,7 @@ class MessageBubbleState extends State<MessageBubble> {
     );
   }
 
-  /// 构建 AI 消息气泡的内容子项列表。
-  ///
-  /// ★ 若 [DisplayMessage.parts] 非空 → 按 parts[] 原始顺序交错渲染
-  ///   (思考 → 正文 → 工具卡 依真实发生顺序, 匹配 web 客户端):
-  ///   - ThoughtPart → ThoughtBlock
-  ///   - TextPart    → MarkdownBody 正文
-  ///   - ToolPart    → ExitPlanMode 渲染 PlanCard; 其余连续工具合并成
-  ///                   一个 ToolActivityCards (避免碎片化)
-  /// 否则回退旧的固定顺序 (思考 → 正文 → 计划卡 → 文件摘要 → 工具卡)。
-  ///
-  /// ChangedFilesSummary 与赞/踩按钮始终在末尾 (两种路径共享)。
+  /// 正文与审批始终可见；既有执行记录集中到一个可展开的入口。
   List<Widget> _buildAssistantContent(
     DisplayMessage message,
     ThemeData theme,
@@ -529,257 +520,106 @@ class MessageBubbleState extends State<MessageBubble> {
     Color aiCodeBg,
   ) {
     final children = <Widget>[];
+    final diagnostics = <MessagePart>[];
+    final autoExpand = widget.autoExpandExecution && message.isStreaming;
 
-    // ★ 查找 ExitPlanMode 权限 (如果有, 传给 PlanCard 内嵌按钮)
-    final planPerm = widget.planPermission;
-    final respondPermission = widget.onRespondPermission;
+    Widget plan(ToolActivity activity) => Padding(
+      padding: const EdgeInsets.only(top: AppSpacing.sm),
+      child: PlanCard(
+        activity: activity,
+        theme: theme,
+        inkColor: aiInk,
+        permission: widget.planPermission,
+        onRespondPermission: widget.onRespondPermission,
+      ),
+    );
 
     if (message.parts.isNotEmpty) {
-      // ── parts 路径: 按 parts[] 顺序交错渲染 ──
-      // 执行类 part (思考/工具/MCP/子代理) 连续累积, 遇到正文/计划卡时
-      // flush 成一段 Execution Trace (无边框 Activity List, 点击弹详情)。
-      final pendingParts = <MessagePart>[];
-      // 连续 TextPart 合并后整体渲染 — 流式增量会把同一段正文切成多个
-      // part, 表格被拦腰切断后 (单段无表头+分隔行组合) 无法识别为表格段
-      final textBuf = StringBuffer();
-      List<Widget> buildRange(List<MessagePart> range) {
-        final out = <Widget>[];
-        void flushTrace() {
-          if (pendingParts.isEmpty) return;
-          final nodes = buildExecutionNodes(pendingParts);
-          pendingParts.clear();
-          if (nodes.isEmpty) return;
-          out.add(
-            Padding(
-              padding: const EdgeInsets.only(top: AppSpacing.sm),
-              child: ExecutionNodeList(
-                nodes: nodes,
-                theme: theme,
-                inkColor: aiInk,
-                onLoadChildren: widget.subagentLoader,
-                onLiveRefresh: widget.subagentLiveRefresh,
-              ),
-            ),
-          );
-        }
-
-        void flushText() {
-          if (textBuf.isEmpty) return;
-          flushTrace();
-          out.add(_buildMarkdown(textBuf.toString(), theme, aiInk, aiCodeBg));
-          textBuf.clear();
-        }
-
-        for (final part in range) {
-          switch (part) {
-            case TextPart(:final text):
-              textBuf.write(text);
-            case StepPart():
-              flushText();
-              // 只在 step-finish 后插入分隔线 (表示一个步骤完成)
-              if (!part.isStart && out.isNotEmpty) {
-                out.add(
-                  Padding(
-                    padding: const EdgeInsets.symmetric(
-                      vertical: AppSpacing.xs,
-                    ),
-                    child: Divider(
-                      height: 1,
-                      color: theme.colorScheme.outlineVariant.withValues(
-                        alpha: 0.12,
-                      ),
-                    ),
-                  ),
-                );
-              }
-            case SubagentPart():
-              flushText();
-              pendingParts.add(part);
-            case ToolPart(:final activity):
-              if (isPlanTool(activity)) {
-                flushText();
-                flushTrace();
-                out.add(
-                  Padding(
-                    padding: const EdgeInsets.only(top: AppSpacing.sm),
-                    child: PlanCard(
-                      activity: activity,
-                      theme: theme,
-                      inkColor: aiInk,
-                      permission: planPerm,
-                      onRespondPermission: respondPermission,
-                    ),
-                  ),
-                );
-              } else {
-                flushText();
-                pendingParts.add(part);
-              }
-            case ThoughtPart():
-              flushText();
-              pendingParts.add(part);
-          }
-        }
-        flushText();
-        flushTrace();
-        return out;
+      final text = StringBuffer();
+      void flushText() {
+        if (text.isEmpty) return;
+        children.add(_buildMarkdown(text.toString(), theme, aiInk, aiCodeBg));
+        text.clear();
       }
 
-      // ★ 历史/尾段拆分 (对齐桌面端 f5e): 以「最后一个正文 part」为界 —
-      //   尾段 = 最后的正文 + 其后的工具调用 (保持可见);
-      //   之前的全部内容 (思考/工具/早期正文) 折叠进 "已工作 X" 状态行后面。
-      //   无正文 / 运行中 / 被打断 (completedInterrupted) → 整轮锁定展开
-      //   (桌面端 wG: streaming || settling || 无尾段, interrupted→无尾段)。
-      var splitIdx = -1;
-      for (var i = message.parts.length - 1; i >= 0; i--) {
-        if (message.parts[i] is TextPart) {
-          splitIdx = i;
-          break;
+      for (final part in message.parts) {
+        switch (part) {
+          case TextPart(text: final chunk):
+            text.write(chunk);
+          case StepPart():
+            flushText();
+          case ToolPart(:final activity) when isPlanTool(activity):
+            flushText();
+            children.add(plan(activity));
+          case ToolPart(:final activity) when isTodoTool(activity):
+            flushText();
+          case ThoughtPart() || ToolPart() || SubagentPart():
+            flushText();
+            diagnostics.add(part);
         }
       }
-      final hasText = splitIdx >= 0;
-      final historyParts = hasText
-          ? message.parts.sublist(0, splitIdx)
-          : message.parts;
-      final tailParts = hasText
-          ? message.parts.sublist(splitIdx)
-          : const <MessagePart>[];
-
-      if (historyParts.isNotEmpty) {
-        children.add(
-          WorkHistory(
-            message: message,
-            theme: theme,
-            // 无正文/运行中/被打断的轮次锁定展开 (ZCode 同款);
-            // 正常完成且带正文 → 过程折叠, 只露尾段 (最终回答)
-            defaultOpen: message.isStreaming || message.interrupted || !hasText,
-            // 大轮次跳过折叠动画 (见 WorkHistory.animate)
-            animate: historyParts.length <= 40,
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: buildRange(historyParts),
-            ),
-          ),
-        );
-      }
-      children.addAll(buildRange(tailParts));
-
-      // 流式光标 (parts 路径极少流式, 兜底放末尾)
-      if (message.isStreaming) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: TypingCursor(color: AppColors.accent),
-          ),
-        );
-      }
-      // 变更文件摘要 (始终在末尾; 优先 turnHeader.fileChanges 权威数据)
-      final hasFileData =
-          message.fileChanges != null && message.fileChanges!.files > 0;
-      if ((hasFileData || message.activities.any(isFileActivity)) &&
-          !message.isStreaming) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.sm),
-            child: ChangedFilesSummary(
-              activities: message.activities,
-              theme: theme,
-              inkColor: aiInk,
-              fileChanges: message.fileChanges,
-              workspacePath: widget.workspacePath,
-              target: message.fileChangesTarget,
-              loader: widget.fileChangesLoader,
-            ),
-          ),
-        );
-      }
+      flushText();
     } else {
-      // ── 旧: 固定顺序渲染 (无 parts 数据时回退, 如缓存消息) ──
-      // 轮次状态行 (有 workedMs/turnStartedAt 元数据时)
-      if (message.workedMs != null || message.turnStartedAt != null) {
-        children.add(
-          TurnStatusLine(
-            running: message.isStreaming,
-            workedMs: message.workedMs,
-            startedAt: message.turnStartedAt,
-            theme: theme,
-          ),
-        );
+      // 旧版主机及缓存轮次复用同一个折叠入口。
+      if (message.content.isNotEmpty) {
+        children.add(_buildMarkdown(message.content, theme, aiInk, aiCodeBg));
       }
-      // 思考过程 (折叠)
-      if (message.thought != null && message.thought!.isNotEmpty) {
-        children.add(ThoughtBlock(thought: message.thought!, theme: theme));
+      final thought = message.thought;
+      if (thought != null && thought.isNotEmpty) {
+        diagnostics.add(ThoughtPart(thought));
       }
-      // 正文 — 硬编码高对比文字
+      for (final activity in message.activities) {
+        if (isPlanTool(activity)) {
+          children.add(plan(activity));
+        } else if (!isTodoTool(activity)) {
+          diagnostics.add(ToolPart(activity));
+        }
+      }
+    }
+
+    if (diagnostics.isNotEmpty ||
+        message.isStreaming ||
+        message.workedMs != null ||
+        message.turnStartedAt != null) {
       children.add(
-        _buildMarkdown(
-          message.content.isEmpty && message.isStreaming
-              ? '_(思考中...)_'
-              : message.content,
-          theme,
-          aiInk,
-          aiCodeBg,
-        ),
-      );
-      // 流式光标
-      if (message.isStreaming) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: TypingCursor(color: AppColors.accent),
-          ),
-        );
-      }
-      // 计划卡片 (ExitPlanMode 工具产出, 网页端 g3e 同款)
-      children.addAll(
-        message.activities
-            .where(isPlanTool)
-            .map(
-              (a) => Padding(
-                padding: const EdgeInsets.only(top: AppSpacing.sm),
-                child: PlanCard(
-                  activity: a,
+        WorkHistory(
+          key: ValueKey('execution-${message.id}'),
+          message: message,
+          theme: theme,
+          defaultOpen: autoExpand,
+          contentBuilder: diagnostics.isEmpty
+              ? null
+              : (_) => ExecutionNodeList(
+                  nodes: buildExecutionNodes(diagnostics),
+                  expandThinking: autoExpand,
                   theme: theme,
                   inkColor: aiInk,
-                  permission: planPerm,
-                  onRespondPermission: respondPermission,
+                  onLoadChildren: widget.subagentLoader,
+                  onLiveRefresh: widget.subagentLiveRefresh,
                 ),
-              ),
-            ),
+        ),
       );
-      // 变更文件摘要 (优先 turnHeader.fileChanges 权威数据)
-      final hasFileData =
-          message.fileChanges != null && message.fileChanges!.files > 0;
-      if ((hasFileData || message.activities.any(isFileActivity)) &&
-          !message.isStreaming) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.sm),
-            child: ChangedFilesSummary(
-              activities: message.activities,
-              theme: theme,
-              inkColor: aiInk,
-              fileChanges: message.fileChanges,
-              workspacePath: widget.workspacePath,
-              target: message.fileChangesTarget,
-              loader: widget.fileChangesLoader,
-            ),
+    }
+
+    // 文件改动摘要独立于执行详情。
+    final hasFileData =
+        message.fileChanges != null && message.fileChanges!.files > 0;
+    if ((hasFileData || message.activities.any(isFileActivity)) &&
+        !message.isStreaming) {
+      children.add(
+        Padding(
+          padding: const EdgeInsets.only(top: AppSpacing.sm),
+          child: ChangedFilesSummary(
+            activities: message.activities,
+            theme: theme,
+            inkColor: aiInk,
+            fileChanges: message.fileChanges,
+            workspacePath: widget.workspacePath,
+            target: message.fileChangesTarget,
+            loader: widget.fileChangesLoader,
           ),
-        );
-      }
-      // 工具调用详情卡片 (折叠式, 正文之后)
-      if (message.activities.isNotEmpty) {
-        children.add(
-          Padding(
-            padding: const EdgeInsets.only(top: AppSpacing.sm),
-            child: ToolActivityCards(
-              activities: message.activities,
-              theme: theme,
-              inkColor: aiInk,
-            ),
-          ),
-        );
-      }
+        ),
+      );
     }
 
     return children;

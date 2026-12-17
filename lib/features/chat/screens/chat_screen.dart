@@ -603,6 +603,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     int index,
     ThemeData theme,
     int lastUserIndex,
+    bool autoExpandExecution,
   ) {
     final msg = state.messages[index];
     // 压缩标记: 居中药丸, 不走消息气泡
@@ -635,6 +636,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
           theme: theme,
           isLastUserMessage: isLastUserMessage,
           isResponding: state.isResponding,
+          autoExpandExecution: autoExpandExecution,
           planPermission: planPermission,
           subagentLoader: (childSessionId) => ref
               .read(chatProvider(widget.chatRef).notifier)
@@ -784,6 +786,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
 
     // 最后一条用户消息位置: build 里算一次。
     // (原实现每条消息都向后扫描剩余列表判断, O(n²), 长会话明显卡顿)
+    final autoExpandExecution = ref.watch(autoExpandExecutionProvider);
     final lastUserIndex = state.messages.lastIndexWhere(
       (m) => m.role == 'user',
     );
@@ -1132,6 +1135,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                                                     msgIndex,
                                                     theme,
                                                     lastUserIndex,
+                                                    autoExpandExecution,
                                                   ),
                                                 );
                                               }
@@ -1195,6 +1199,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                                                   msgIndex,
                                                   theme,
                                                   lastUserIndex,
+                                                  autoExpandExecution,
                                                 ),
                                               );
                                             },

@@ -257,6 +257,16 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                   ),
                   _SettingsRow(
+                    icon: Icons.psychology_outlined,
+                    title: '自动展开执行过程',
+                    subtitle: '开启后自动展开正在执行的过程；关闭时可手动查看',
+                    trailing: Switch(
+                      value: ref.watch(autoExpandExecutionProvider),
+                      onChanged: (enabled) =>
+                          _applyAutoExpandExecution(ref, enabled),
+                    ),
+                  ),
+                  _SettingsRow(
                     icon: Icons.brightness_high_outlined,
                     title: '屏幕常亮',
                     trailing: Switch(
@@ -695,6 +705,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setInt(kPipLinesPrefKey, lines);
     if (sheetContext.mounted) Navigator.of(sheetContext).pop();
+  }
+
+  Future<void> _applyAutoExpandExecution(WidgetRef ref, bool enabled) async {
+    ref.read(autoExpandExecutionProvider.notifier).state = enabled;
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(kAutoExpandExecutionPrefKey, enabled);
   }
 
   /// 应用屏幕常亮: 更新 provider 状态 + 持久化 + 同步原生
