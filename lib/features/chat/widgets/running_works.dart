@@ -362,7 +362,10 @@ class _RunningWorksSheet extends StatelessWidget {
               ),
             ),
             const SizedBox(width: AppSpacing.sm),
-            const RunningDot(size: 6),
+            if (s.status == 'blocked')
+              Text('等待中', style: theme.textTheme.labelSmall)
+            else
+              const RunningDot(size: 6),
           ],
         ),
       ),

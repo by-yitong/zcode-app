@@ -1268,7 +1268,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               // 点击弹清单面板 (子智能体进详情, 后台终端可取消)
               Builder(
                 builder: (context) {
-                  final runningSubs = runningSubagentsIn(state.messages);
+                  final runningSubs = liveSubagentsFor(state);
                   final bashWorks = state.backgroundWorks
                       .where((w) => w.kind == 'bash' && w.status == 'running')
                       .toList();
