@@ -29,6 +29,7 @@ import '../../../shared/widgets/code_highlight.dart';
 import '../../../shared/widgets/app_empty_state.dart';
 import '../../../shared/widgets/app_section_header.dart';
 import '../../search/screens/search_screen.dart';
+import '../widgets/activity_history.dart';
 import '../widgets/chat_floating_header.dart';
 import '../widgets/code_block.dart';
 import '../widgets/thought_block.dart';
@@ -258,6 +259,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
   final _messageController = TextEditingController();
   final _scrollController = ScrollController();
   final _inputFocusNode = FocusNode();
+  var _activityHistory = ChatActivityHistory();
+  Timer? _activityExpiry;
 
   // ── 待发送附件 (V4 分片上传, 对齐网页端图片发送) ──
   // 选图后挂 composer 附件条, 发送时逐张上传后随 sendText 引用发出,
@@ -356,6 +359,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     _messageController.dispose();
     _scrollController.dispose();
     _inputFocusNode.dispose();
+    _activityExpiry?.cancel();
     super.dispose();
   }
 
@@ -403,6 +407,8 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
     // 切换会话: 消息列表整体替换, 边界重置
     if (oldWidget.chatRef != widget.chatRef) {
       _boundaryMsgId = null;
+      _activityExpiry?.cancel();
+      _activityHistory = ChatActivityHistory();
     }
     final newCount = widget.state.messages.length;
     final oldCount = oldWidget.state.messages.length;
@@ -1275,11 +1281,33 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                   final hasWork =
                       showWorkShortcut &&
                       (runningSubs.isNotEmpty || bashWorks.isNotEmpty);
+                  final history = _activityHistory.observe(
+                    activeAgents: runningSubs,
+                    backgroundWorks: state.backgroundWorks,
+                    messages: state.messages,
+                  );
+                  if (history.addedRecent) {
+                    _activityExpiry?.cancel();
+                    _activityExpiry = Timer(
+                      const Duration(minutes: 2),
+                      _clearActivitySummary,
+                    );
+                  }
+                  final hasRecent =
+                      showWorkShortcut && history.recent.isNotEmpty;
+                  final showHistory =
+                      visibleShortcuts.contains(
+                        ComposerShortcut.activityHistory,
+                      ) &&
+                      (history.older.isNotEmpty || history.recent.isNotEmpty);
                   void openActive() => showRunningWorksSheet(
                     context,
                     theme: theme,
                     subagents: runningSubs,
                     bashWorks: bashWorks,
+                    recent: history.recent,
+                    older: history.older,
+                    onClearRecent: _clearActivitySummary,
                     onOpenSubagent: (part) {
                       if (!mounted) return;
                       // 先关清单弹窗, 再从该 SubagentPart 构建详情弹窗
@@ -1303,13 +1331,17 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                         .cancelBackgroundWork(work.workId),
                   );
 
-                  if (planAtBottom || filesAtBottom) {
+                  if (planAtBottom ||
+                      filesAtBottom ||
+                      (!hasWork && (hasRecent || showHistory))) {
                     return ComposerStatusBar(
                       plan: planAtBottom ? state.plan : const [],
                       responding: state.isResponding,
                       active: hasWork
                           ? runningSubs.length + bashWorks.length
                           : 0,
+                      ended: hasRecent ? history.recent.length : 0,
+                      showActivityHistory: showHistory,
                       onAgents: openActive,
                       changes: composerChanges,
                       onChanges: canShowChanges ? _openGitTools : null,
@@ -1433,6 +1465,11 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
       ),
     );
     if (mounted) ref.invalidate(composerGitStatsProvider(_composerGitRef));
+  }
+
+  void _clearActivitySummary() {
+    _activityExpiry?.cancel();
+    if (mounted) setState(_activityHistory.clearRecent);
   }
 
   Widget _buildInputArea(ThemeData theme) {

@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import '../../../core/relay/relay_events.dart';
 import '../../../providers/chat_provider.dart';
 import '../../../shared/theme/app_design_tokens.dart';
+import 'activity_history.dart';
 import 'thought_block.dart';
 
 /// 输入框顶部"后台运行"胶囊 — 运行中子智能体 + 后台终端计数。
@@ -160,6 +161,9 @@ Future<void> showRunningWorksSheet(
   required List<SubagentPart> subagents,
   required List<V4BackgroundWork> bashWorks,
   required ThemeData theme,
+  List<FinishedBackgroundActivity> recent = const [],
+  List<FinishedBackgroundActivity> older = const [],
+  VoidCallback? onClearRecent,
   required void Function(SubagentPart part) onOpenSubagent,
   required void Function(V4BackgroundWork work) onCancelBash,
 }) async {
@@ -169,6 +173,9 @@ Future<void> showRunningWorksSheet(
     backgroundColor: Colors.transparent,
     builder: (ctx) => _RunningWorksSheet(
       subagents: subagents,
+      recent: recent,
+      older: older,
+      onClearRecent: onClearRecent,
       bashWorks: bashWorks,
       theme: theme,
       onOpenSubagent: onOpenSubagent,
@@ -181,6 +188,9 @@ class _RunningWorksSheet extends StatelessWidget {
   final List<SubagentPart> subagents;
   final List<V4BackgroundWork> bashWorks;
   final ThemeData theme;
+  final List<FinishedBackgroundActivity> recent;
+  final List<FinishedBackgroundActivity> older;
+  final VoidCallback? onClearRecent;
   final void Function(SubagentPart part) onOpenSubagent;
   final void Function(V4BackgroundWork work) onCancelBash;
 
@@ -188,6 +198,9 @@ class _RunningWorksSheet extends StatelessWidget {
     required this.subagents,
     required this.bashWorks,
     required this.theme,
+    required this.recent,
+    required this.older,
+    required this.onClearRecent,
     required this.onOpenSubagent,
     required this.onCancelBash,
   });
@@ -241,7 +254,7 @@ class _RunningWorksSheet extends StatelessWidget {
                 children: [
                   Expanded(
                     child: Text(
-                      '后台运行',
+                      recent.isEmpty && older.isEmpty ? '后台运行' : '活动',
                       style: theme.textTheme.titleSmall?.copyWith(
                         color: theme.colorScheme.onSurface,
                         fontWeight: FontWeight.w600,
@@ -269,7 +282,11 @@ class _RunningWorksSheet extends StatelessWidget {
                   AppSpacing.lg,
                   AppSpacing.md,
                 ),
-                child: subagents.isEmpty && bashWorks.isEmpty
+                child:
+                    subagents.isEmpty &&
+                        bashWorks.isEmpty &&
+                        recent.isEmpty &&
+                        older.isEmpty
                     ? Padding(
                         padding: const EdgeInsets.symmetric(
                           vertical: AppSpacing.xl,
@@ -286,6 +303,22 @@ class _RunningWorksSheet extends StatelessWidget {
                     : Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
+                          if (recent.isNotEmpty) ...[
+                            Row(
+                              children: [
+                                Expanded(child: _sectionLabel('最近结束')),
+                                if (onClearRecent != null)
+                                  TextButton(
+                                    onPressed: () {
+                                      Navigator.of(context).pop();
+                                      onClearRecent!();
+                                    },
+                                    child: const Text('收起摘要'),
+                                  ),
+                              ],
+                            ),
+                            for (final item in recent) _finishedRow(item),
+                          ],
                           if (subagents.isNotEmpty) ...[
                             _sectionLabel('运行中的子智能体'),
                             for (final s in subagents) _subagentRow(context, s),
@@ -296,6 +329,10 @@ class _RunningWorksSheet extends StatelessWidget {
                             _sectionLabel('后台终端'),
                             for (final w in bashWorks) _bashRow(w),
                           ],
+                          if (older.isNotEmpty) ...[
+                            _sectionLabel('活动历史'),
+                            for (final item in older) _finishedRow(item),
+                          ],
                         ],
                       ),
               ),
@@ -303,6 +340,22 @@ class _RunningWorksSheet extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+
+  Widget _finishedRow(FinishedBackgroundActivity item) {
+    final (icon, status) = switch (item.outcome) {
+      BackgroundActivityOutcome.completed => (Icons.check_circle_outline, '完成'),
+      BackgroundActivityOutcome.ended => (Icons.stop_circle_outlined, '已结束'),
+      BackgroundActivityOutcome.failed => (Icons.error_outline, '失败'),
+      BackgroundActivityOutcome.stopped => (Icons.stop_circle_outlined, '停止'),
+    };
+    return ListTile(
+      dense: true,
+      contentPadding: EdgeInsets.zero,
+      leading: Icon(icon),
+      title: Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis),
+      subtitle: Text(status),
     );
   }
 

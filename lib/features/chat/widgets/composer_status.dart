@@ -9,6 +9,8 @@ class ComposerStatusBar extends StatefulWidget {
   final List<PlanItem> plan;
   final bool responding;
   final int active;
+  final int ended;
+  final bool showActivityHistory;
   final VoidCallback onPlan;
   final VoidCallback onAgents;
   final ComposerGitStats? changes;
@@ -19,6 +21,8 @@ class ComposerStatusBar extends StatefulWidget {
     required this.plan,
     required this.responding,
     required this.active,
+    this.ended = 0,
+    this.showActivityHistory = false,
     required this.onPlan,
     required this.onAgents,
     this.changes,
@@ -64,7 +68,11 @@ class _ComposerStatusBarState extends State<ComposerStatusBar> {
     final changes = widget.changes;
     final showChanges =
         changes != null && changes.files > 0 && widget.onChanges != null;
-    if (plan.isEmpty && widget.active == 0 && !showChanges) {
+    if (plan.isEmpty &&
+        widget.active == 0 &&
+        widget.ended == 0 &&
+        !widget.showActivityHistory &&
+        !showChanges) {
       _overflowed = false;
       return const SizedBox.shrink();
     }
@@ -107,7 +115,16 @@ class _ComposerStatusBarState extends State<ComposerStatusBar> {
           '查看活跃任务',
           '活跃中 ${widget.active}',
           widget.onAgents,
-        ),
+        )
+      else if (widget.ended > 0)
+        chip(
+          Icons.monitor_heart_outlined,
+          '查看已结束的活动',
+          '已结束 ${widget.ended}',
+          widget.onAgents,
+        )
+      else if (widget.showActivityHistory)
+        chip(Icons.monitor_heart_outlined, '查看活动历史', '活动历史', widget.onAgents),
       if (showChanges)
         chip(
           Icons.difference_outlined,
