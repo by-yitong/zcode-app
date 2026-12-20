@@ -105,7 +105,8 @@ const kThemeModePrefKey = 'themeMode';
 enum ComposerShortcut {
   plan('任务进度'),
   active('活跃中'),
-  files('文件变更');
+  files('文件变更'),
+  activityHistory('活动历史');
 
   const ComposerShortcut(this.label);
   final String label;
