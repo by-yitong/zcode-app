@@ -1,10 +1,14 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 
 import '../../../providers/app_providers.dart';
 import '../../../shared/theme/app_design_tokens.dart';
 import '../../../shared/theme/app_router.dart';
 import '../../../shared/widgets/code_highlight.dart';
+import '../../files/services/offline_html_preview.dart';
 
 // ================================================================
 // 路径解析纯函数 (供单测 / message_bubble / plan_card 复用)
@@ -128,7 +132,9 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
   /// 回退纯等宽文本; readTextFile 首读上限即 [_maxBytes]。
   static const int _highlightMaxBytes = 96 * 1024;
 
-  late Future<String> _future = _load();
+  late bool _showSource;
+  Future<String>? _sourceFuture;
+  Future<String>? _htmlFuture;
   final ScrollController _scroll = ScrollController();
 
   /// 服务端截断标志 (readTextFile 响应 truncated:true = 文件超 [_maxBytes],
@@ -139,7 +145,23 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
   FileLinkTarget get _target =>
       parseFileLinkTarget(widget.path, workspace: widget.workspace);
 
-  /// 经 relay RPC 读远端文件 (契约: channel 'file' / readTextFile, 首读
+  bool get _isHtml => isHtmlPreviewPath(_target.path);
+
+  int? get _initialLine => widget.line ?? _target.line;
+
+  @override
+  void initState() {
+    super.initState();
+    // HTML 默认看渲染页; 带行号的文件链接保留源码定位。
+    _showSource = !_isHtml || _initialLine != null;
+    if (_showSource) {
+      _sourceFuture = _load();
+    } else {
+      _htmlFuture = _loadHtml();
+    }
+  }
+
+  /// 经 relay RPC 读远端文件源码 (契约: channel 'file' / readTextFile, 首读
   /// 256KB 分页 — 对齐网页 wire {path, offset:0, length:256*1024})
   Future<String> _load() async {
     _truncatedByServer = false;
@@ -162,13 +184,61 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
     throw Exception('响应格式异常');
   }
 
+  /// 读完整网页 (离线渲染, 不接受截断内容)
+  Future<String> _loadHtml() async {
+    final client = ref.read(relayClientProvider);
+    if (client == null) {
+      throw const OfflineHtmlPreviewException('未连接桌面端，无法读取文件');
+    }
+    bool current() =>
+        mounted && identical(ref.read(relayClientProvider), client);
+    Future<Object?> call(String method, Map<String, Object?> arguments) async {
+      if (!current()) {
+        throw const OfflineHtmlPreviewException(htmlPreviewCancelledMessage);
+      }
+      final resp = await client.rpcCall('file', method, [arguments]);
+      if (!current()) {
+        throw const OfflineHtmlPreviewException(htmlPreviewCancelledMessage);
+      }
+      if (!resp.isOk) {
+        throw OfflineHtmlPreviewException(
+          resp.errorMessage ?? '桌面端暂不能读取此文件的原始字节',
+        );
+      }
+      return resp.body;
+    }
+
+    return loadOfflineHtmlPreview(
+      remotePath: _target.path,
+      call: call,
+      isActive: current,
+    );
+  }
+
+  void _togglePreviewSource() {
+    setState(() {
+      _showSource = !_showSource;
+      if (_showSource) {
+        _sourceFuture ??= _load();
+      } else {
+        _htmlFuture ??= _loadHtml();
+      }
+    });
+  }
+
   void _retry() {
-    setState(() => _future = _load());
+    setState(() {
+      if (_showSource) {
+        _sourceFuture = _load();
+      } else {
+        _htmlFuture = _loadHtml();
+      }
+    });
   }
 
   /// 按初始行号跳转: 高亮视图无固定行高, 用比例估算 (line/总行数)
   void _jumpToLine() {
-    final line = widget.line;
+    final line = _initialLine;
     if (line == null || line <= 1 || !_scroll.hasClients) return;
     final max = _scroll.position.maxScrollExtent;
     final total = (_content?.split('\n').length ?? 0);
@@ -188,7 +258,10 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final name = _target.path.isEmpty ? '(未指定路径)' : _target.path.split('/').last;
+    final name = _target.path.isEmpty
+        ? '(未指定路径)'
+        : _target.path.split(RegExp(r'[/\\]')).last;
+    final showSource = _showSource || !_isHtml;
 
     return Scaffold(
       appBar: AppBar(
@@ -197,32 +270,80 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
           onLongPress: () => _showFullPath(context),
           child: Text(name),
         ),
-      ),
-      body: FutureBuilder<String>(
-        future: _future,
-        builder: (context, snap) {
-          if (snap.connectionState != ConnectionState.done) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (snap.hasError) {
-            return _errorView(theme, '${snap.error}');
-          }
-          final content = snap.data ?? '';
-          if (content.isEmpty) {
-            return Center(
-              child: Text(
-                '(空文件)',
-                style: TextStyle(
-                  fontSize: AppTextSizes.bodySm,
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
+        actions: [
+          if (_isHtml)
+            IconButton(
+              tooltip: _showSource ? '预览网页' : '查看源码',
+              iconSize: 18,
+              onPressed: _togglePreviewSource,
+              icon: Icon(
+                _showSource ? Icons.language_rounded : Icons.code_rounded,
               ),
-            );
-          }
-          return _contentView(theme, content);
-        },
+            ),
+        ],
       ),
+      body: !showSource
+          ? FutureBuilder<String>(
+              future: _htmlFuture,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snap.hasError) {
+                  return _errorView(
+                    theme,
+                    _errorText(snap.error),
+                    title: '无法预览网页',
+                  );
+                }
+                final html = snap.data ?? '';
+                if (html.isEmpty) {
+                  return Center(
+                    child: Text(
+                      '(空文件)',
+                      style: TextStyle(
+                        fontSize: AppTextSizes.bodySm,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+                }
+                return OfflineHtmlPreview(html: html);
+              },
+            )
+          : FutureBuilder<String>(
+              future: _sourceFuture,
+              builder: (context, snap) {
+                if (snap.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snap.hasError) {
+                  return _errorView(theme, _errorText(snap.error));
+                }
+                final content = snap.data ?? '';
+                if (content.isEmpty) {
+                  return Center(
+                    child: Text(
+                      '(空文件)',
+                      style: TextStyle(
+                        fontSize: AppTextSizes.bodySm,
+                        color: theme.colorScheme.onSurfaceVariant,
+                      ),
+                    ),
+                  );
+                }
+                return _contentView(theme, content);
+              },
+            ),
     );
+  }
+
+  String _errorText(Object? error) {
+    if (error is OfflineHtmlPreviewException) return error.message;
+    final text = '${error ?? ''}';
+    return text.startsWith('Exception: ')
+        ? text.substring('Exception: '.length)
+        : text;
   }
 
   /// 正文: 语法高亮 (扩展名映射语言) + 横向滚动; 超长回退纯文本。
@@ -288,7 +409,11 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
     );
   }
 
-  Widget _errorView(ThemeData theme, String message) {
+  Widget _errorView(
+    ThemeData theme,
+    String message, {
+    String title = '无法读取文件',
+  }) {
     return Center(
       child: SingleChildScrollView(
         padding: const EdgeInsets.all(AppSpacing.xl),
@@ -298,7 +423,7 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
             const Icon(Icons.error_outline, size: 40, color: AppColors.danger),
             const SizedBox(height: AppSpacing.md),
             Text(
-              '无法读取文件',
+              title,
               style: TextStyle(
                 fontSize: AppTextSizes.titleSm,
                 fontWeight: FontWeight.w600,
@@ -355,6 +480,82 @@ class _FilePreviewScreenState extends ConsumerState<FilePreviewScreen> {
         ],
       ),
     );
+  }
+}
+
+/// 离线 HTML 预览: 禁用 JavaScript、注入 CSP, 只放行 about:blank 及页内锚点。
+class OfflineHtmlPreview extends StatefulWidget {
+  final String html;
+
+  const OfflineHtmlPreview({super.key, required this.html});
+
+  @override
+  State<OfflineHtmlPreview> createState() => _OfflineHtmlPreviewState();
+}
+
+class _OfflineHtmlPreviewState extends State<OfflineHtmlPreview> {
+  WebViewController? _controller;
+  bool _unsupported = false;
+
+  @override
+  void initState() {
+    super.initState();
+    if (WebViewPlatform.instance == null) {
+      _unsupported = true;
+      return;
+    }
+    final controller = WebViewController()
+      ..setJavaScriptMode(JavaScriptMode.disabled)
+      ..setNavigationDelegate(
+        NavigationDelegate(
+          onNavigationRequest: (request) {
+            if (!request.isMainFrame ||
+                !isAllowedOfflineHtmlNavigation(request.url)) {
+              return NavigationDecision.prevent;
+            }
+            return NavigationDecision.navigate;
+          },
+        ),
+      );
+    _controller = controller;
+    unawaited(
+      controller.loadHtmlString(
+        buildOfflineHtmlDocument(widget.html),
+        baseUrl: 'about:blank',
+      ),
+    );
+  }
+
+  @override
+  void didUpdateWidget(covariant OfflineHtmlPreview oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    final controller = _controller;
+    if (controller != null && oldWidget.html != widget.html) {
+      unawaited(
+        controller.loadHtmlString(
+          buildOfflineHtmlDocument(widget.html),
+          baseUrl: 'about:blank',
+        ),
+      );
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_unsupported) {
+      return Center(
+        child: Text(
+          '当前环境不支持网页预览',
+          style: TextStyle(
+            fontSize: AppTextSizes.bodySm,
+            color: Theme.of(context).colorScheme.onSurfaceVariant,
+          ),
+        ),
+      );
+    }
+    final controller = _controller;
+    if (controller == null) return const SizedBox.shrink();
+    return WebViewWidget(controller: controller);
   }
 }
 
