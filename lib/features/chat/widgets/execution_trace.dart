@@ -65,6 +65,7 @@ ExecutionStatus _toolStatus(String s) => switch (s) {
 /// 子代理行 wire 状态 → 弹窗头部状态 (wire 四态: running/success/failed/cancelled)
 ExecutionStatus _mapSubagentStatus(String s) => switch (s) {
   'running' => ExecutionStatus.running,
+  'blocked' => ExecutionStatus.pending,
   'failed' => ExecutionStatus.error,
   'cancelled' => ExecutionStatus.cancelled,
   _ => ExecutionStatus.success, // success / 未知
@@ -91,12 +92,7 @@ ExecutionNode? _partToNode(MessagePart p, int seq) {
         id: p.rowIdKey,
         title: p.subagentType.isEmpty ? '子智能体' : p.subagentType,
         subtitle: p.summaryText.isEmpty ? null : p.summaryText,
-        status: switch (p.status) {
-          'running' => ExecutionStatus.running,
-          'failed' => ExecutionStatus.error,
-          'cancelled' => ExecutionStatus.cancelled,
-          _ => ExecutionStatus.success,
-        },
+        status: _mapSubagentStatus(p.status),
         subagent: p,
         children: [
           for (final c in p.children)
@@ -621,7 +617,8 @@ class _ExecutionDetailSheetState extends State<_ExecutionDetailSheet> {
     super.initState();
     if (widget.node.kind == ExecutionNodeKind.subagent) _ensureChildren();
     if (widget.node.kind == ExecutionNodeKind.subagent &&
-        widget.node.status == ExecutionStatus.running &&
+        (widget.node.status == ExecutionStatus.running ||
+            widget.node.status == ExecutionStatus.pending) &&
         widget.onLiveRefresh != null &&
         widget.node.subagent?.childSessionId != null) {
       _liveTimer = Timer.periodic(
@@ -652,7 +649,7 @@ class _ExecutionDetailSheetState extends State<_ExecutionDetailSheet> {
       _followToBottom();
       final running = r.status == null
           ? hasRunningActivity(r.parts) // 嵌套子代理: 用内容判断
-          : r.status == 'running'; // 顶层: 用权威行状态
+          : r.status == 'running' || r.status == 'blocked'; // 顶层优先实时状态
       if (!running) _liveTimer?.cancel();
     } catch (_) {
       // 单次轮询失败不中断轮询 (下个 tick 重试), 不弹错

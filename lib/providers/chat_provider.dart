@@ -502,14 +502,59 @@ bool hasRunningActivity(List<MessagePart> parts) => parts.any((p) {
   return false;
 });
 
-/// 消息里仍在运行的子代理 (输入框顶部"后台运行"指示条用)。
-/// 只认 parts 里的 SubagentPart.running — 与网页端一致,
-/// 快照 backgroundWorks 的 kind=='subagent' 条目不用于计数。
-List<SubagentPart> runningSubagentsIn(List<DisplayMessage> messages) => [
-  for (final m in messages)
-    for (final p in m.parts)
-      if (p is SubagentPart && p.isRunning) p,
-];
+/// 输入框上方的活跃子智能体。优先使用会话级快照 / 增量，避免依赖
+/// 已翻到手机上的历史消息；旧端未提供运行列表时才回退。
+List<SubagentPart> liveSubagentsFor(ChatState state) {
+  final rows = <(bool, String), SubagentPart>{
+    for (final message in state.messages)
+      for (final part in message.parts.whereType<SubagentPart>())
+        (part.childSessionId != null, part.childSessionId ?? part.rowIdKey):
+            part,
+  };
+  final active = <(bool, String), SubagentPart>{};
+  final running = state.subagents?.running;
+  if (running != null) {
+    for (final agent in running) {
+      final key = (true, agent.childSessionId);
+      final row = rows[key];
+      active[key] = SubagentPart(
+        subagentType: agent.type.isEmpty ? row?.subagentType ?? '' : agent.type,
+        status: agent.status,
+        summaryText: agent.title.isEmpty ? row?.summaryText ?? '' : agent.title,
+        childSessionId: agent.childSessionId,
+        rowIdKey: row?.rowIdKey ?? 'active_${agent.childSessionId}',
+        parentToolCallId: row?.parentToolCallId,
+      );
+    }
+    return active.values.toList(growable: false);
+  }
+
+  for (final entry in rows.entries) {
+    if (entry.value.isRunning || entry.value.status == 'blocked') {
+      active[entry.key] = entry.value;
+    }
+  }
+  for (final work in state.backgroundWorks) {
+    final id = work.childSessionId;
+    if (work.kind != 'subagent' ||
+        work.status != 'running' ||
+        id == null ||
+        id.isEmpty)
+      continue;
+    final key = (true, id);
+    final row = rows[key];
+    if (row != null && !row.isRunning && row.status != 'blocked') continue;
+    active[key] = SubagentPart(
+      subagentType: row?.subagentType ?? '',
+      status: work.blocked ? 'blocked' : row?.status ?? 'running',
+      summaryText: work.title.isEmpty ? row?.summaryText ?? '' : work.title,
+      childSessionId: id,
+      rowIdKey: row?.rowIdKey ?? 'active_$id',
+      parentToolCallId: row?.parentToolCallId,
+    );
+  }
+  return active.values.toList(growable: false);
+}
 
 /// 显示用消息
 /// 服务端排队中的消息 (任务运行中发送, state.queue.items)
@@ -712,8 +757,9 @@ class ChatState {
   final List<QueuedMessage> queuedMessages;
 
   /// 后台工作 (V4 snapshot.backgroundWorks / state patch: bash 终端 + 子代理)。
-  /// 指示条只消费 kind=='bash' 且 status=='running' 的条目。
+  /// 子智能体运行列表缺失时，可由后台工作补齐。
   final List<V4BackgroundWork> backgroundWorks;
+  final V4Subagents? subagents;
 
   const ChatState({
     this.messages = const [],
@@ -734,6 +780,7 @@ class ChatState {
     this.pendingPlan,
     this.queuedMessages = const [],
     this.backgroundWorks = const [],
+    this.subagents,
   });
 
   ChatState copyWith({
@@ -755,6 +802,8 @@ class ChatState {
     Object? pendingPlan,
     List<QueuedMessage>? queuedMessages,
     List<V4BackgroundWork>? backgroundWorks,
+    V4Subagents? subagents,
+    bool replaceSubagents = false,
   }) {
     return ChatState(
       messages: messages ?? this.messages,
@@ -765,8 +814,7 @@ class ChatState {
       mode: mode ?? this.mode,
       thoughtLevel: thoughtLevel ?? this.thoughtLevel,
       // thoughtLevels: 空列表 = 服务端未下发, 保留旧值 (有协议默认三级)
-      thoughtLevels:
-          (thoughtLevels != null && thoughtLevels.isNotEmpty)
+      thoughtLevels: (thoughtLevels != null && thoughtLevels.isNotEmpty)
           ? thoughtLevels
           : this.thoughtLevels,
       model: model ?? this.model,
@@ -784,6 +832,7 @@ class ChatState {
       isPlanMode: isPlanMode ?? this.isPlanMode,
       queuedMessages: queuedMessages ?? this.queuedMessages,
       backgroundWorks: backgroundWorks ?? this.backgroundWorks,
+      subagents: replaceSubagents ? subagents : subagents ?? this.subagents,
       // pendingPlan: sentinel 区分"不传"(保留旧值) 和"传null"(清空)
       pendingPlan: identical(pendingPlan, _clearPendingPlan)
           ? null
@@ -990,9 +1039,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     if (_taskId != null) {
       final hostId = _taskHostIdReader?.call(_taskId!);
       if (hostId != null) {
-        appLog.i(
-          '[Chat] bridge 导航: 任务路径 (taskId+hostId=$hostId)',
-        );
+        appLog.i('[Chat] bridge 导航: 任务路径 (taskId+hostId=$hostId)');
         return (null, hostId);
       }
       appLog.w('[Chat] bridge 导航: 任务库无 hostId (任务未入库?), 试项目回退');
@@ -1008,10 +1055,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
     }
     appLog.i('[Chat] bridge 导航: 项目路径 (projectId=$pid host=${ws.hostId})');
     return (
-      {
-        'projectId': pid,
-        if (ws.hostId != null) 'hostId': ws.hostId,
-      },
+      {'projectId': pid, if (ws.hostId != null) 'hostId': ws.hostId},
       null,
     );
   }
@@ -1702,6 +1746,8 @@ class ChatNotifier extends StateNotifier<ChatState> {
           .map((e) => QueuedMessage(id: e.queueItemId, text: e.text))
           .toList(),
       backgroundWorks: snap.backgroundWorks,
+      subagents: snap.subagents,
+      replaceSubagents: true,
       tokenUsage: usage != null
           ? (input: usage.usedTokens, output: 0, max: usage.maxTokens)
           : state.tokenUsage,
@@ -1816,6 +1862,10 @@ class ChatNotifier extends StateNotifier<ChatState> {
       // 空 window 的快照 (会话未物化/订阅退化) 不清空已渲染内容,
       // 否则点击历史会话时会闪掉缓存变成"新会话"空屏
       if (snap.rows.window.isEmpty && _rows.isNotEmpty) {
+        // 保留聊天记录，但服务端明确给出的运行列表不依赖消息窗口。
+        if (snap.subagents?.running != null) {
+          state = state.copyWith(subagents: snap.subagents);
+        }
         appLog.w(
           '[Chat] V4 空快照到达, 忽略 (topic=${frame.topic} '
           'sub=${frame.subscriptionId} 现有 ${_rows.length} rows)',
@@ -2062,6 +2112,15 @@ class ChatNotifier extends StateNotifier<ChatState> {
             .toList(),
       );
     }
+    if (patch.containsKey('subagents')) {
+      final raw = patch['subagents'];
+      state = state.copyWith(
+        subagents: raw is Map
+            ? V4Subagents.fromJson(Map<String, dynamic>.from(raw))
+            : null,
+        replaceSubagents: true,
+      );
+    }
     if (patch.containsKey('backgroundWorks')) {
       state = state.copyWith(
         backgroundWorks: (patch['backgroundWorks'] as List<dynamic>? ?? [])
@@ -2121,8 +2180,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
       // ★ AI 提问提示音: patch 实时路径同样仅「null → 非空」响一声
       //   (提问经 delta 增量到达、会话内直接弹答题窗, 不必等全量快照);
       //   保持非空的幂等刷新不重复响 (对齐 _checkNotify 的 null→非空判定)。
-      if (prevState.pendingQuestion == null &&
-          state.pendingQuestion != null) {
+      if (prevState.pendingQuestion == null && state.pendingQuestion != null) {
         _playSound();
       }
     }
@@ -3189,9 +3247,12 @@ class ChatNotifier extends StateNotifier<ChatState> {
     return (parts: parts, status: findSubagentStatus(childSessionId));
   }
 
-  /// 从权威行日志 _rows 按 childSessionId 找子代理行状态 (无则 null)。
+  /// 活跃子智能体优先取实时状态，其余回退到行日志。
   String? findSubagentStatus(String childSessionId) {
-    for (final r in _rows.values) {
+    for (final agent in liveSubagentsFor(state)) {
+      if (agent.childSessionId == childSessionId) return agent.status;
+    }
+    for (final r in _rows.values.toList().reversed) {
       if (r is V4SubagentRow && r.childSessionId == childSessionId) {
         return r.status;
       }
