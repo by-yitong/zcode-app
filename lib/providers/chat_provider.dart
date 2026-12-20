@@ -13,6 +13,7 @@ import '../core/relay/relay_client.dart';
 import '../core/relay/relay_events.dart';
 import '../core/relay/relay_protocol.dart';
 import '../core/relay/rpc_codec.dart';
+import '../core/relay/workflow_runs.dart';
 import '../data/models/workspace.dart';
 import 'app_providers.dart';
 
@@ -556,6 +557,44 @@ List<SubagentPart> liveSubagentsFor(ChatState state) {
   return active.values.toList(growable: false);
 }
 
+/// 当前会话的工作流视图: 权威工作流状态优先, 旧端只有后台工作标记时兜底。
+/// 终态 run 不会被同一 runId 的后台标记重新激活。
+Map<String, WorkflowRun> workflowRunsFor(ChatState state) {
+  final runs = <String, WorkflowRun>{...state.workflowRuns.runs};
+  for (final work in state.backgroundWorks) {
+    if (work.kind != 'workflow' ||
+        work.status != 'running' ||
+        work.workId.isEmpty) {
+      continue;
+    }
+    final previous = runs[work.workId];
+    runs[work.workId] = WorkflowRun({
+      'runId': work.workId,
+      'status': 'running',
+      'title': work.title,
+      ...?previous?.data,
+    });
+  }
+  return runs;
+}
+
+/// 活跃中的工作流 (仅运行中, pending 不进入底部「活跃中」)。
+List<WorkflowRun> activeWorkflowsFor(ChatState state) => workflowRunsFor(
+  state,
+).values.where((run) => run.status == 'running').toList(growable: false);
+
+/// 属于工作流的子代理会话 id — 只在工作流详情里展示, 不计入独立子代理。
+Set<String> workflowOwnedSessions(ChatState state) {
+  final owned = <String>{};
+  for (final run in workflowRunsFor(state).values) {
+    for (final actor in run.actors) {
+      final id = workflowText(actor['sessionId']).trim();
+      if (id.isNotEmpty) owned.add(id);
+    }
+  }
+  return owned;
+}
+
 /// 显示用消息
 /// 服务端排队中的消息 (任务运行中发送, state.queue.items)
 class QueuedMessage {
@@ -761,6 +800,9 @@ class ChatState {
   final List<V4BackgroundWork> backgroundWorks;
   final V4Subagents? subagents;
 
+  /// 会话工作流 (V4 snapshot.workflowRuns + workflowRun.updated/removed 增量)。
+  final WorkflowRuns workflowRuns;
+
   const ChatState({
     this.messages = const [],
     this.isLoadingHistory = false,
@@ -781,6 +823,7 @@ class ChatState {
     this.queuedMessages = const [],
     this.backgroundWorks = const [],
     this.subagents,
+    this.workflowRuns = const WorkflowRuns(),
   });
 
   ChatState copyWith({
@@ -804,6 +847,7 @@ class ChatState {
     List<V4BackgroundWork>? backgroundWorks,
     V4Subagents? subagents,
     bool replaceSubagents = false,
+    WorkflowRuns? workflowRuns,
   }) {
     return ChatState(
       messages: messages ?? this.messages,
@@ -833,6 +877,7 @@ class ChatState {
       queuedMessages: queuedMessages ?? this.queuedMessages,
       backgroundWorks: backgroundWorks ?? this.backgroundWorks,
       subagents: replaceSubagents ? subagents : subagents ?? this.subagents,
+      workflowRuns: workflowRuns ?? this.workflowRuns,
       // pendingPlan: sentinel 区分"不传"(保留旧值) 和"传null"(清空)
       pendingPlan: identical(pendingPlan, _clearPendingPlan)
           ? null
@@ -1747,6 +1792,7 @@ class ChatNotifier extends StateNotifier<ChatState> {
           .toList(),
       backgroundWorks: snap.backgroundWorks,
       subagents: snap.subagents,
+      workflowRuns: snap.workflowRuns,
       replaceSubagents: true,
       tokenUsage: usage != null
           ? (input: usage.usedTokens, output: 0, max: usage.maxTokens)
@@ -1960,6 +2006,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
         if (revision > 0) _trackRevision(revision);
         final r = (patch['revision'] as num?)?.toInt();
         if (r != null) _trackRevision(r);
+      case V4WorkflowDelta(:final raw):
+        final updated = state.workflowRuns.apply(raw);
+        if (!identical(updated, state.workflowRuns)) {
+          state = state.copyWith(workflowRuns: updated, error: state.error);
+        }
       case _:
         appLog.w('[Chat] V4 delta: unhandled ${delta.runtimeType}');
     }
@@ -2110,6 +2161,11 @@ class ChatNotifier extends StateNotifier<ChatState> {
         queuedMessages: q.items
             .map((e) => QueuedMessage(id: e.queueItemId, text: e.text))
             .toList(),
+      );
+    }
+    if (patch.containsKey('workflowRuns')) {
+      state = state.copyWith(
+        workflowRuns: WorkflowRuns.fromJson(patch['workflowRuns']),
       );
     }
     if (patch.containsKey('subagents')) {
