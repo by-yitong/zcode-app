@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import '../../../core/relay/relay_events.dart';
+import '../../../core/relay/workflow_runs.dart';
 import '../../../providers/chat_provider.dart';
 import '../../../shared/theme/app_design_tokens.dart';
 import 'activity_history.dart';
@@ -12,12 +13,14 @@ import 'thought_block.dart';
 class RunningWorkBar extends StatelessWidget {
   final int subagentCount;
   final int bashCount;
+  final int workflowCount;
   final VoidCallback onTap;
 
   const RunningWorkBar({
     super.key,
     required this.subagentCount,
     required this.bashCount,
+    this.workflowCount = 0,
     required this.onTap,
   });
 
@@ -29,7 +32,28 @@ class RunningWorkBar extends StatelessWidget {
       fontWeight: FontWeight.w600,
       color: theme.colorScheme.onSurface,
     );
-    final both = subagentCount > 0 && bashCount > 0;
+    final metrics = <Widget>[];
+    void addMetric(IconData icon, String label) {
+      if (metrics.isNotEmpty) {
+        metrics.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: AppSpacing.sm - 2),
+            child: Text('·', style: textStyle?.copyWith(color: iconColor)),
+          ),
+        );
+      }
+      metrics.addAll([
+        Icon(icon, size: 15, color: iconColor),
+        const SizedBox(width: 4),
+        Text(label, style: textStyle),
+      ]);
+    }
+
+    if (workflowCount > 0) addMetric(Icons.hub_outlined, '$workflowCount 个工作流');
+    if (subagentCount > 0) {
+      addMetric(Icons.account_tree_outlined, '$subagentCount 个智能体');
+    }
+    if (bashCount > 0) addMetric(Icons.terminal_outlined, '$bashCount 个终端');
 
     // 入场: 轻微缩放 + 上浮淡入 (一次性, 出现即提示"后台有活动")
     return TweenAnimationBuilder<double>(
@@ -66,30 +90,7 @@ class RunningWorkBar extends StatelessWidget {
                   children: [
                     const _BreathDot(),
                     const SizedBox(width: AppSpacing.sm),
-                    if (subagentCount > 0) ...[
-                      Icon(
-                        Icons.account_tree_outlined,
-                        size: 15,
-                        color: iconColor,
-                      ),
-                      const SizedBox(width: 4),
-                      Text('$subagentCount 个智能体', style: textStyle),
-                    ],
-                    if (both)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                          horizontal: AppSpacing.sm - 2,
-                        ),
-                        child: Text(
-                          '·',
-                          style: textStyle?.copyWith(color: iconColor),
-                        ),
-                      ),
-                    if (bashCount > 0) ...[
-                      Icon(Icons.terminal_outlined, size: 15, color: iconColor),
-                      const SizedBox(width: 4),
-                      Text('$bashCount 个终端', style: textStyle),
-                    ],
+                    ...metrics,
                     const SizedBox(width: 2),
                     Icon(
                       Icons.keyboard_double_arrow_down_rounded,
@@ -161,6 +162,8 @@ Future<void> showRunningWorksSheet(
   required List<SubagentPart> subagents,
   required List<V4BackgroundWork> bashWorks,
   required ThemeData theme,
+  List<WorkflowRun> workflows = const [],
+  void Function(WorkflowRun run)? onOpenWorkflow,
   List<FinishedBackgroundActivity> recent = const [],
   List<FinishedBackgroundActivity> older = const [],
   VoidCallback? onClearRecent,
@@ -173,6 +176,8 @@ Future<void> showRunningWorksSheet(
     backgroundColor: Colors.transparent,
     builder: (ctx) => _RunningWorksSheet(
       subagents: subagents,
+      workflows: workflows,
+      onOpenWorkflow: onOpenWorkflow,
       recent: recent,
       older: older,
       onClearRecent: onClearRecent,
@@ -186,6 +191,8 @@ Future<void> showRunningWorksSheet(
 
 class _RunningWorksSheet extends StatelessWidget {
   final List<SubagentPart> subagents;
+  final List<WorkflowRun> workflows;
+  final void Function(WorkflowRun run)? onOpenWorkflow;
   final List<V4BackgroundWork> bashWorks;
   final ThemeData theme;
   final List<FinishedBackgroundActivity> recent;
@@ -196,6 +203,8 @@ class _RunningWorksSheet extends StatelessWidget {
 
   const _RunningWorksSheet({
     required this.subagents,
+    required this.workflows,
+    required this.onOpenWorkflow,
     required this.bashWorks,
     required this.theme,
     required this.recent,
@@ -283,7 +292,8 @@ class _RunningWorksSheet extends StatelessWidget {
                   AppSpacing.md,
                 ),
                 child:
-                    subagents.isEmpty &&
+                    workflows.isEmpty &&
+                        subagents.isEmpty &&
                         bashWorks.isEmpty &&
                         recent.isEmpty &&
                         older.isEmpty
@@ -319,7 +329,14 @@ class _RunningWorksSheet extends StatelessWidget {
                             ),
                             for (final item in recent) _finishedRow(item),
                           ],
+                          if (workflows.isNotEmpty) ...[
+                            _sectionLabel('运行中的工作流'),
+                            for (final run in workflows)
+                              _workflowRow(context, run),
+                          ],
                           if (subagents.isNotEmpty) ...[
+                            if (workflows.isNotEmpty)
+                              const SizedBox(height: AppSpacing.md),
                             _sectionLabel('运行中的子智能体'),
                             for (final s in subagents) _subagentRow(context, s),
                           ],
@@ -369,6 +386,66 @@ class _RunningWorksSheet extends StatelessWidget {
       ),
     ),
   );
+
+  /// 工作流行: 名称 + 状态/当前阶段, 点击进工作流详情
+  Widget _workflowRow(BuildContext context, WorkflowRun run) {
+    final subtitle = [
+      run.statusLabel,
+      if (run.currentPhase.isNotEmpty) '当前阶段：${run.currentPhase}',
+      if (run.total > 0) '${run.settled}/${run.total} 节点已结束',
+    ].join(' · ');
+    return InkWell(
+      onTap: onOpenWorkflow == null ? null : () => onOpenWorkflow!(run),
+      borderRadius: BorderRadius.circular(AppRadius.sm),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(
+          horizontal: AppSpacing.xs,
+          vertical: AppSpacing.sm + 2,
+        ),
+        child: Row(
+          children: [
+            Icon(
+              Icons.hub_outlined,
+              size: 18,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+            const SizedBox(width: AppSpacing.sm),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    run.label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodyMedium?.copyWith(
+                      fontWeight: FontWeight.w600,
+                      color: theme.colorScheme.onSurface,
+                    ),
+                  ),
+                  Text(
+                    subtitle,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (onOpenWorkflow != null)
+              Icon(
+                Icons.chevron_right_rounded,
+                size: 20,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+          ],
+        ),
+      ),
+    );
+  }
 
   /// 子代理行: 类型 + 摘要一行截断 + 运行点, 点击进详情弹窗
   Widget _subagentRow(BuildContext context, SubagentPart s) {

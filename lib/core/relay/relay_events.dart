@@ -1,5 +1,7 @@
 import 'dart:async';
 
+import 'workflow_runs.dart';
+
 /// V4 Frame — 服务器推送的基本单位
 ///
 /// 通过 onDynamicConversationFrame (zcode-agent channel, listen) 接收。
@@ -100,6 +102,7 @@ sealed class V4Delta {
       'row.upserted' => V4RowUpserted.fromJson(j),
       'row.removed' => V4RowRemoved.fromJson(j),
       'row.delta' => V4RowDeltaOp.fromJson(j),
+      'workflowRun.updated' || 'workflowRun.removed' => V4WorkflowDelta(j),
       'state.updated' => V4StateUpdated.fromJson(j),
       'session.upserted' => V4SessionUpserted.fromJson(j),
       'session.removed' => V4SessionRemoved.fromJson(j),
@@ -177,6 +180,11 @@ class V4ConfigUpdated extends V4Delta {
       V4ConfigUpdated(j['config'] as Map<String, dynamic>? ?? {});
 }
 
+class V4WorkflowDelta extends V4Delta {
+  final Map<String, dynamic> raw;
+  const V4WorkflowDelta(this.raw);
+}
+
 class V4UnknownDelta extends V4Delta {
   final String op;
   final Map<String, dynamic> raw;
@@ -203,6 +211,7 @@ class V4ConversationSnapshot {
   final List<V4PendingInteraction> pendingInteractions;
   final List<V4BackgroundWork> backgroundWorks;
   final V4Subagents? subagents;
+  final WorkflowRuns workflowRuns;
   final V4Queue queue;
   final Map<String, dynamic> raw;
 
@@ -222,6 +231,7 @@ class V4ConversationSnapshot {
     this.pendingInteractions = const [],
     this.backgroundWorks = const [],
     this.subagents,
+    this.workflowRuns = const WorkflowRuns(),
     this.queue = const V4Queue(),
     this.raw = const {},
   });
@@ -263,6 +273,7 @@ class V4ConversationSnapshot {
       subagents: j['subagents'] is Map
           ? V4Subagents.fromJson(j['subagents'] as Map<String, dynamic>)
           : null,
+      workflowRuns: WorkflowRuns.fromJson(j['workflowRuns']),
       raw: j,
     );
   }
@@ -1287,7 +1298,7 @@ class AgentMessageChunk extends AgentEvent {}
 
 class V4BackgroundWork {
   final String workId;
-  final String kind; // bash|subagent
+  final String kind; // bash|subagent|workflow
   final String title;
   final String status; // running|resultPending|failed|cancelled
   final DateTime startedAt;

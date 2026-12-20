@@ -44,6 +44,7 @@ import '../widgets/composer_status.dart';
 import '../widgets/question_sheet.dart';
 import '../widgets/execution_trace.dart';
 import '../widgets/running_works.dart';
+import '../widgets/workflow_detail.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/history_drawer.dart';
 import '../../../shared/widgets/reveal_drawer.dart';
@@ -1274,17 +1275,26 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
               // 点击弹清单面板 (子智能体进详情, 后台终端可取消)
               Builder(
                 builder: (context) {
-                  final runningSubs = liveSubagentsFor(state);
+                  final workflows = activeWorkflowsFor(state);
+                  final ownedSessions = workflowOwnedSessions(state);
+                  final runningSubs = liveSubagentsFor(state)
+                      .where(
+                        (part) =>
+                            part.childSessionId == null ||
+                            !ownedSessions.contains(part.childSessionId),
+                      )
+                      .toList();
                   final bashWorks = state.backgroundWorks
                       .where((w) => w.kind == 'bash' && w.status == 'running')
                       .toList();
-                  final hasWork =
-                      showWorkShortcut &&
-                      (runningSubs.isNotEmpty || bashWorks.isNotEmpty);
+                  final activeCount =
+                      workflows.length + runningSubs.length + bashWorks.length;
+                  final hasWork = showWorkShortcut && activeCount > 0;
                   final history = _activityHistory.observe(
                     activeAgents: runningSubs,
                     backgroundWorks: state.backgroundWorks,
                     messages: state.messages,
+                    hiddenAgentIds: ownedSessions,
                   );
                   if (history.addedRecent) {
                     _activityExpiry?.cancel();
@@ -1304,6 +1314,19 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                     context,
                     theme: theme,
                     subagents: runningSubs,
+                    workflows: workflows,
+                    onOpenWorkflow: (run) {
+                      if (!mounted) return;
+                      Navigator.of(context).pop();
+                      Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => WorkflowRunDetailScreen(
+                            initial: run,
+                            chatRef: widget.chatRef,
+                          ),
+                        ),
+                      );
+                    },
                     bashWorks: bashWorks,
                     recent: history.recent,
                     older: history.older,
@@ -1337,9 +1360,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                     return ComposerStatusBar(
                       plan: planAtBottom ? state.plan : const [],
                       responding: state.isResponding,
-                      active: hasWork
-                          ? runningSubs.length + bashWorks.length
-                          : 0,
+                      active: hasWork ? activeCount : 0,
                       ended: hasRecent ? history.recent.length : 0,
                       showActivityHistory: showHistory,
                       onAgents: openActive,
@@ -1367,6 +1388,7 @@ class _ChatScaffoldState extends ConsumerState<_ChatScaffold> {
                     child: RunningWorkBar(
                       subagentCount: runningSubs.length,
                       bashCount: bashWorks.length,
+                      workflowCount: workflows.length,
                       onTap: openActive,
                     ),
                   );

@@ -32,6 +32,7 @@ class ChatActivityHistory {
     required List<SubagentPart> activeAgents,
     required List<V4BackgroundWork> backgroundWorks,
     required List<DisplayMessage> messages,
+    Set<String> hiddenAgentIds = const {},
   }) {
     final active = <ActivityKey>{
       for (final part in activeAgents) _agentKey(part),
@@ -45,6 +46,7 @@ class ChatActivityHistory {
     for (final message in messages) {
       for (final part in message.parts.whereType<SubagentPart>()) {
         final key = _agentKey(part);
+        if (hiddenAgentIds.contains(key.$2)) continue;
         final outcome = switch (part.status) {
           'success' => BackgroundActivityOutcome.completed,
           'failed' => BackgroundActivityOutcome.failed,

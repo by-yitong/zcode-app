@@ -592,6 +592,11 @@ method: "onAgentRuntimeRestarted"  // listen
     running: object[],
     endedTotal: number
   },
+  workflowRuns?: {                 // 2026-12-20 对齐 iOS 社区版
+    revision: number,
+    runs: WorkflowRun[]            // { runId, label/title, status, currentPhase, phaseNames,
+                                   //   phases, nodes, actors, usage, error/failureMessage, resultPreview }
+  },
   
   goal: {
     targetId: string,
@@ -761,7 +766,17 @@ Row 是 v4 的核心显示单元，替代了 v3 的 `messages[]`。每行有 `ki
 
 // 5. 状态更新 (patch)
 { op: "state.updated", patch: Partial<ConversationSnapshot> }
+
+// 6. 工作流运行增量 (2026-12-20 对齐 iOS 社区版)
+//    握手 capabilities 需带 workflowRunDeltas: true
+{ op: "workflowRun.updated", revision: number, runId: string, run?: WorkflowRun, nodes?: object[], actors?: object[], removedNodes?: object[], removedActors?: object[], cleared?: string[] }
+{ op: "workflowRun.removed", revision: number, runId: string }
 ```
+
+`workflowRun.updated` 按 `revision` 只前进不后退; `nodes`/`actors` 以
+`(siteId, ordinal)` 为键合并, `removedNodes`/`removedActors` 按键删除。
+`state.updated.patch.workflowRuns` 则是权威全量替换。工作流内子代理以
+`actors[].sessionId` 归属工作流, 不应在独立活跃子智能体列表中重复计数。
 
 ### DeltaPath (row.delta 的 path 字段)
 
@@ -1000,8 +1015,9 @@ Workspace-Config Delta:
 |------|------|------|
 | `listWorkspaceFiles` | `{rootPath}` | 列出工作区文件 |
 | `readdir` | `{path, includeHidden?}` | 目录列表 |
-| `stat` | `{path}` | 文件信息 |
-| `readTextFile` | `{path, offset?, length?}` | 读取文本 |
+| `stat` | `{path}` | 文件信息 (含 `size`) |
+| `readTextFile` | `{path, offset?, length?}` | 读取文本 (`truncated: true` 表示被首读上限截断) |
+| `readFileRange` | `{path, offset, length}` | 读取原始字节 (`Uint8List`, 2026-12-20 离线 HTML 预览分块读取完整文件) |
 | `resolvePath` | `{path}` | 解析路径 |
 | `readMediaPreview` | `{path}` | 读取媒体预览 |
 | `createScratchWorkspace` | `{name}` | 创建临时工作区 |
